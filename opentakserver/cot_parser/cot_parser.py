@@ -409,6 +409,10 @@ class CoTController:
         mesh_packet.to = to_id
         mesh_packet.want_ack = False
         mesh_packet.hop_limit = 3
+        # Firmware 2.8 drops a packet whose hop_start is lower than its hop_limit as corrupt
+        # (Router "pre-hop drop"), so a packet originating here must start with both equal,
+        # as one originating on a radio does.
+        mesh_packet.hop_start = mesh_packet.hop_limit
         mesh_packet.decoded.CopyFrom(payload)
 
         service_envelope = mqtt_pb2.ServiceEnvelope()
