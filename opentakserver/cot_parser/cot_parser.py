@@ -653,17 +653,95 @@ class CoTController:
                         self.logger.error("Failed to set alert cancel time: {}".format(e))
                         self.logger.debug(traceback.format_exc())
 
+    # Older ATAK versions, and Meshtastic's TAK V2 rebuild of a CASEVAC, use these spellings
+    CASEVAC_ATTRIBUTE_ALIASES = {
+        "non_us_military": "nonus_military",
+        "non_us_civilian": "nonus_civilian",
+    }
+    # Newer ATAK and iTAK send these as numbers, which is what the casevac table stores. Older
+    # clients and Meshtastic's TAK V2 rebuild send the names. Same mapping as TAKPacket-SDK.
+    CASEVAC_ENUM_NAMES = {
+        "hlz_marking": {
+            "Panels": 1,
+            "Pyro": 2,
+            "Pyrotechnic": 2,
+            "Smoke": 3,
+            "None": 4,
+            "Other": 5,
+        },
+        "security": {
+            "N": 1,
+            "No Enemy": 1,
+            "P": 2,
+            "Possible Enemy": 2,
+            "E": 3,
+            "Enemy In Area": 3,
+            "X": 4,
+            "Enemy In Armed Contact": 4,
+        },
+    }
+
+    @staticmethod
+    def typed_attrs(model, raw: dict, aliases=None, enum_names=None, skip=()) -> dict:
+        """Map XML attributes onto a model's columns, converted to each column's type.
+
+        An attribute without a column, or a value that can't be converted, is left out
+        instead of failing the whole insert.
+        """
+        columns = model.__table__.columns
+        attrs = {}
+        for name, value in raw.items():
+            name = (aliases or {}).get(name, name)
+            if name not in columns or name in skip:
+                continue
+            value = (enum_names or {}).get(name, {}).get(value, value)
+            try:
+                python_type = columns[name].type.python_type
+            except NotImplementedError:
+                python_type = str
+            if python_type is bool:
+                if str(value).lower() not in ("true", "false"):
+                    continue
+                value = str(value).lower() == "true"
+            elif python_type is int:
+                try:
+                    value = int(value)
+                except ValueError:
+                    continue
+            elif python_type is float:
+                try:
+                    value = float(value)
+                except ValueError:
+                    continue
+            attrs[name] = value
+        return attrs
+
+    def casevac_attrs(self, event, medevac) -> dict:
+        """<_medevac_> attributes for the casevac table. The title is required, so a sparse
+        CASEVAC (such as one rebuilt from the mesh) gets the contact callsign or event UID."""
+        attrs = self.typed_attrs(
+            CasEvac,
+            medevac.attrs,
+            self.CASEVAC_ATTRIBUTE_ALIASES,
+            self.CASEVAC_ENUM_NAMES,
+            skip=("id", "uid", "sender_uid", "timestamp", "point_id", "cot_id"),
+        )
+        if not attrs.get("title"):
+            contact = event.find("contact")
+            if contact and contact.attrs.get("callsign"):
+                attrs["title"] = contact.attrs["callsign"]
+            else:
+                attrs["title"] = event.attrs["uid"]
+        return attrs
+
     def parse_casevac(self, event, uid, point_pk, cot_pk):
         medevac = event.find("_medevac_")
         if medevac:
             zmist = medevac.find("zMist")
-            with self.context:
-                for a in medevac.attrs:
-                    if medevac.attrs[a].lower() == "true":
-                        medevac.attrs[a] = True
-                    elif medevac.attrs[a].lower() == "false":
-                        medevac.attrs[a] = False
 
+            attrs = self.casevac_attrs(event, medevac)
+
+            with self.context:
                 try:
                     self.db.session.execute(
                         insert(CasEvac).values(
@@ -672,27 +750,30 @@ class CoTController:
                             uid=event.attrs["uid"],
                             point_id=point_pk,
                             cot_id=cot_pk,
-                            **medevac.attrs,
+                            **attrs,
                         )
                     )
 
                     if zmist:
                         self.db.session.execute(
-                            insert(ZMIST).values(casevac_uid=event.attrs["uid"], **zmist.attrs)
+                            insert(ZMIST).values(
+                                casevac_uid=event.attrs["uid"],
+                                **self.typed_attrs(ZMIST, zmist.attrs, skip=("id", "casevac_uid")),
+                            )
                         )
                 except exc.IntegrityError as e:
                     self.db.session.rollback()
                     self.db.session.execute(
-                        update(CasEvac)
-                        .where(CasEvac.uid == event.attrs["uid"])
-                        .values(**medevac.attrs)
+                        update(CasEvac).where(CasEvac.uid == event.attrs["uid"]).values(**attrs)
                     )
 
                     if zmist:
                         self.db.session.execute(
                             update(ZMIST)
                             .where(CasEvac.uid == event.attrs["uid"])
-                            .values(**zmist.attrs)
+                            .values(
+                                **self.typed_attrs(ZMIST, zmist.attrs, skip=("id", "casevac_uid"))
+                            )
                         )
                 self.db.session.commit()
 
