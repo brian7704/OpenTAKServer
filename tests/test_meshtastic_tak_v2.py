@@ -392,17 +392,23 @@ def encrypt(packet_id: int, from_node: int, plaintext: bytes) -> bytes:
     return encryptor.update(plaintext) + encryptor.finalize()
 
 
-def envelope(payload: bytes, packet_id: int = 1, encrypted: bool = False) -> bytes:
+def envelope(
+    payload: bytes,
+    packet_id: int = 1,
+    encrypted: bool = False,
+    from_node: int = FROM_NODE,
+    portnum: int = portnums_pb2.PortNum.ATAK_PLUGIN_V2,
+) -> bytes:
     data = mesh_pb2.Data()
-    data.portnum = portnums_pb2.PortNum.ATAK_PLUGIN_V2
+    data.portnum = portnum
     data.payload = payload
 
     packet = mesh_pb2.MeshPacket()
-    setattr(packet, "from", FROM_NODE)
+    setattr(packet, "from", from_node)
     packet.to = 0xFFFFFFFF
     packet.id = packet_id
     if encrypted:
-        packet.encrypted = encrypt(packet_id, FROM_NODE, data.SerializeToString())
+        packet.encrypted = encrypt(packet_id, from_node, data.SerializeToString())
     else:
         packet.decoded.CopyFrom(data)
 
@@ -1419,3 +1425,102 @@ def test_deletes_expire_stored_cot_so_it_is_not_replayed(parser):
     ]
     assert len(updates) == 1
     assert "m1" in str(updates[0].compile().params)
+
+
+# A phone paired with a second radio, as when setting up a solar repeater
+
+OTHER_NODE = 0x5EED0001
+OTHER_ID = f"{OTHER_NODE:08x}"
+PHONE_UID = "ANDROID-0000000000000002"  # the TAK user in pli_full, callsign TESTNODE-01
+
+
+def node_position(from_node: int, packet_id: int) -> bytes:
+    position = mesh_pb2.Position()
+    position.latitude_i = 403000000
+    position.longitude_i = -1050000000
+    position.altitude = 1557
+    position.location_source = mesh_pb2.Position.LocSource.LOC_MANUAL
+    return envelope(
+        position.SerializeToString(),
+        packet_id=packet_id,
+        from_node=from_node,
+        portnum=portnums_pb2.PortNum.POSITION_APP,
+    )
+
+
+def node_info(from_node: int, packet_id: int, long_name: str, short_name: str) -> bytes:
+    user = mesh_pb2.User()
+    user.id = f"!{from_node:08x}"
+    user.long_name = long_name
+    user.short_name = short_name
+    return envelope(
+        user.SerializeToString(),
+        packet_id=packet_id,
+        from_node=from_node,
+        portnum=portnums_pb2.PortNum.NODEINFO_APP,
+    )
+
+
+def callsigns_are_unique(controller, euds):
+    """Make the insert_or_update_eud() stand-in fail like the real one on a taken callsign."""
+
+    def insert(uid, from_id, update=True):
+        callsign = controller.meshtastic_devices[from_id]["long_name"]
+        if uid in euds.rows or any(row.callsign == callsign for row in euds.rows.values()):
+            return  # IntegrityError, rolled back
+        euds.add(uid, callsign=callsign)
+
+    controller.insert_or_update_eud.side_effect = insert
+
+
+def test_position_from_a_radio_first_heard_through_atak_still_gets_an_eud(controller, euds):
+    # The phone is connected to OTS too, so its callsign is taken. The radio's first traffic
+    # is the phone's PLI, so OTS knows the radio only by that callsign until its NODEINFO.
+    euds.add(PHONE_UID, platform="ATAK-CIV", callsign="TESTNODE-01")
+    callsigns_are_unique(controller, euds)
+
+    deliver(controller, envelope(golden("pli_full"), packet_id=1))
+    deliver(controller, node_position(FROM_NODE, packet_id=2))
+
+    node_rows = [
+        e for e in added(meshtastic_controller.db, meshtastic_controller.EUD) if e.uid == FROM_ID
+    ]
+    assert len(node_rows) == 1
+    assert node_rows[0].callsign is None
+    assert node_rows[0].platform == "Meshtastic"
+    points = added(meshtastic_controller.db, meshtastic_controller.Point)
+    assert [p.device_uid for p in points] == [PHONE_UID, FROM_ID]
+
+
+def test_position_from_a_radio_with_an_eud_row_adds_nothing(controller, euds):
+    euds.add(FROM_ID, callsign="clintj board one")
+    deliver(controller, node_position(FROM_NODE, packet_id=1))
+
+    assert added(meshtastic_controller.db, meshtastic_controller.EUD) == []
+    assert len(added(meshtastic_controller.db, meshtastic_controller.Point)) == 1
+
+
+def test_phone_moving_to_another_radio_releases_the_first(controller, euds):
+    deliver(controller, node_info(FROM_NODE, 1, "clintj board one", "b1"))
+    deliver(controller, envelope(golden("pli_full"), packet_id=2))
+    assert controller.meshtastic_devices[FROM_ID]["uid"] == PHONE_UID
+
+    # The phone is paired with the roof node; its PLI now arrives through that radio
+    deliver(controller, envelope(golden("pli_full"), packet_id=3, from_node=OTHER_NODE))
+    first, second = controller.meshtastic_devices[FROM_ID], controller.meshtastic_devices[OTHER_ID]
+    assert second["uid"] == PHONE_UID
+    assert first["uid"] is None
+    assert (first["long_name"], first["short_name"]) == ("clintj board one", "b1")
+
+    # The first radio's own position is its own again, not the TAK user's
+    controller.rabbit_channel.reset_mock()
+    deliver(controller, node_position(FROM_NODE, packet_id=4))
+    firehose = [body for exchange, _, body in published(controller) if exchange == "firehose"]
+    assert firehose[0]["uid"] == FROM_ID
+    event = ET.fromstring(firehose[0]["cot"])
+    assert event.attrib["uid"] == FROM_ID
+    assert event.find("detail/contact").attrib["callsign"] == "clintj board one"
+
+    # A radio that never sent NODEINFO gets its default name back
+    deliver(controller, envelope(golden("pli_full"), packet_id=5))
+    assert controller.meshtastic_devices[OTHER_ID]["long_name"] == f"Meshtastic {OTHER_ID[-4:]}"

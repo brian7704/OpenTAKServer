@@ -417,7 +417,7 @@ class MeshtasticController(RabbitMQClient):
                     pb.ground_speed if pb.ground_speed else "0.0"
                 )
 
-            self.insert_or_update_eud(from_id, from_id, False)
+            self.add_meshtastic_eud(from_id, from_id)
 
             point = Point()
             point.uid = str(uuid.uuid4())
@@ -522,6 +522,15 @@ class MeshtasticController(RabbitMQClient):
             self.meshtastic_devices[from_id]["short_name"] = (
                 str(pb.short_name) if pb.short_name else str(from_id)[-4:]
             )
+            # Kept apart from long_name and short_name, which hold the callsign of a TAK user
+            # sending through this radio, so the node gets its names back when that user moves
+            # to another radio
+            self.meshtastic_devices[from_id]["node_long_name"] = self.meshtastic_devices[from_id][
+                "long_name"
+            ]
+            self.meshtastic_devices[from_id]["node_short_name"] = self.meshtastic_devices[from_id][
+                "short_name"
+            ]
             self.meshtastic_devices[from_id]["macaddr"] = (
                 base64.b64encode(pb.macaddr).decode("ascii") if pb.macaddr else ""
             )
@@ -690,6 +699,8 @@ class MeshtasticController(RabbitMQClient):
 
         device = self.ensure_meshtastic_device(from_id)
         if decoded.is_pli:
+            if decoded.packet.uid:
+                self.tak_v2_release_uid(decoded.packet.uid, from_id)
             self.tak_v2_update_device(decoded, device)
         elif decoded.chat_sender_uid and (not device["uid"] or device["uid"] == from_id):
             # Learn which TAK user is behind this radio from their GeoChat
@@ -821,6 +832,21 @@ class MeshtasticController(RabbitMQClient):
             db.session.add(eud)
             db.session.commit()
 
+    def tak_v2_release_uid(self, uid: str, from_id: str):
+        """Stop treating other radios as uid's radio once uid's PLI arrives through from_id.
+
+        A phone can be paired with a different radio, for example to set one up. Without
+        this, the radio it left would go on sending its own positions as that TAK user's.
+        """
+        for node_id, device in self.meshtastic_devices.items():
+            if node_id == from_id or device["uid"] != uid:
+                continue
+            device["uid"] = None
+            device["long_name"] = device.get("node_long_name") or f"Meshtastic {node_id[-4:]}"
+            device["short_name"] = device.get("node_short_name") or node_id[-4:]
+            device["team"] = "Cyan"
+            device["role"] = "Team Member"
+
     def tak_v2_update_device(self, decoded: meshtastic_tak_v2.DecodedTakV2, device: dict):
         packet = decoded.packet
         if packet.uid:
@@ -862,14 +888,22 @@ class MeshtasticController(RabbitMQClient):
                         db.session.rollback()
             return
 
+        self.add_meshtastic_eud(uid, from_id)
+
+    def add_meshtastic_eud(self, uid: str, from_id: str):
+        """Add an EUD row for uid, heard through radio from_id, unless it already has one.
+
+        insert_or_update_eud() names the row after the radio's long_name, and callsigns must be
+        unique. When the insert fails because another EUD already has that name (the radio's
+        own node row, or the TAK user whose ATAK traffic came through the radio), the row is
+        stored without a callsign so points and CoT referencing it can still be saved. A later
+        NODEINFO or PLI fills the callsign in.
+        """
         self.insert_or_update_eud(uid, from_id, False)
 
         with self.context:
             if db.session.execute(sqlalchemy.select(EUD.uid).filter_by(uid=uid)).first():
                 return
-            # The insert failed, normally because another EUD (often this radio's own node
-            # row) already has the callsign, which must be unique. Store the row without a
-            # callsign so CoT and points from this sender can still be saved.
             device = self.meshtastic_devices[from_id]
             eud = EUD()
             eud.uid = uid
