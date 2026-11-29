@@ -420,7 +420,9 @@ class MeshtasticController(RabbitMQClient):
             self.add_meshtastic_eud(from_id, from_id)
 
             point = Point()
-            point.uid = str(uuid.uuid4())
+            # Like cot_parser, use the EUD's UID: the web UI's map moves an EUD's icon when a
+            # point with that UID arrives
+            point.uid = from_id
             point.device_uid = from_id
             point.latitude = self.meshtastic_devices[from_id]["last_lat"]
             point.longitude = self.meshtastic_devices[from_id]["last_lon"]
@@ -937,7 +939,8 @@ class MeshtasticController(RabbitMQClient):
 
         device = self.meshtastic_devices[from_id]
         point = Point()
-        point.uid = str(uuid.uuid4())
+        # The web UI's map moves an EUD's icon when a point with the EUD's UID arrives
+        point.uid = uid
         point.device_uid = uid
         point.latitude = device["last_lat"]
         point.longitude = device["last_lon"]

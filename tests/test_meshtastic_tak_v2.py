@@ -526,6 +526,8 @@ def test_controller_pli_updates_eud_and_point(controller, euds):
     points = added(meshtastic_controller.db, meshtastic_controller.Point)
     assert len(points) == 1
     assert points[0].device_uid == "ANDROID-0000000000000002"
+    # The web UI's map only moves an EUD's icon for a point carrying the EUD's UID
+    assert points[0].uid == "ANDROID-0000000000000002"
     assert points[0].latitude == pytest.approx(device["last_lat"])
 
     # PLI is stored here, not by cot_parser
@@ -1497,7 +1499,8 @@ def test_position_from_a_radio_with_an_eud_row_adds_nothing(controller, euds):
     deliver(controller, node_position(FROM_NODE, packet_id=1))
 
     assert added(meshtastic_controller.db, meshtastic_controller.EUD) == []
-    assert len(added(meshtastic_controller.db, meshtastic_controller.Point)) == 1
+    points = added(meshtastic_controller.db, meshtastic_controller.Point)
+    assert [(p.uid, p.device_uid) for p in points] == [(FROM_ID, FROM_ID)]
 
 
 def test_phone_moving_to_another_radio_releases_the_first(controller, euds):
