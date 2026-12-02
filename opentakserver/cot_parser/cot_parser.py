@@ -32,7 +32,7 @@ from sqlalchemy import exc, insert, select, update
 from opentakserver.defaultconfig import DefaultConfig
 from opentakserver.extensions import db, logger
 from opentakserver.functions import *
-from opentakserver.functions import datetime_from_iso8601_string
+from opentakserver.functions import datetime_from_iso8601_string, rabbitmq_url
 from opentakserver.models.Alert import Alert
 from opentakserver.models.CasEvac import CasEvac
 from opentakserver.models.Certificate import Certificate
@@ -1377,7 +1377,7 @@ def status():
 
 
 def main():
-    sio = SocketIO(message_queue="amqp://" + app.config.get("OTS_RABBITMQ_SERVER_ADDRESS"))
+    sio = SocketIO(message_queue=rabbitmq_url(app.config))
 
     processes = 0
     while processes < app.config.get("OTS_COT_PARSER_PROCESSES"):
