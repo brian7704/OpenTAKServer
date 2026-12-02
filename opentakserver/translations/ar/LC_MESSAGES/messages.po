@@ -256,7 +256,7 @@ msgstr "لم يتم العثور على المهمة: %(mission_name)s"
 #: blueprints/marti_api/mission_marti_api.py:1062
 #, python-format
 msgid "Invalid invitation type: %(invitation)s"
-msgstr "نوع الدعوة غير صالح: %(invitation_type)s"
+msgstr "نوع الدعوة غير صالح: %(invitation)s"
 
 #: blueprints/marti_api/mission_marti_api.py:1154
 #, python-format
