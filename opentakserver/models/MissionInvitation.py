@@ -23,7 +23,9 @@ class MissionInvitation(db.Model):
     __tablename__ = "mission_invitations"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    mission_name: Mapped[str] = mapped_column(String(255), ForeignKey("missions.name"), nullable=True)
+    mission_name: Mapped[str] = mapped_column(
+        String(255), ForeignKey("missions.name"), nullable=True
+    )
     mission_guid: Mapped[str] = mapped_column(String(255), nullable=True)
     client_uid: Mapped[str] = mapped_column(
         String(255), ForeignKey("euds.uid", ondelete="CASCADE"), nullable=True
@@ -65,7 +67,7 @@ class MissionInvitation(db.Model):
         return {
             "missionName": self.mission_name,
             "invitee": self.eud_uid,
-            "role": [MissionRole.MISSION_SUBSCRIBER],
+            "role": {"type": MissionRole.MISSION_SUBSCRIBER, "permissions": []},
             "type": self.type,
             "creatorUid": self.creator_uid,
             "createTime": iso8601_string_from_datetime(),
