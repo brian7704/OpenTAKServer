@@ -6,6 +6,8 @@ import logging
 import os
 import signal
 import sys
+import tempfile
+import time
 import traceback
 import uuid
 from gettext import gettext
@@ -69,11 +71,18 @@ from opentakserver.models.FederateGroups import FederateGroups
 from opentakserver.models.FederateGroupMapping import FederateGroupMapping
 from opentakserver.extensions import db, logger, ldap_manager
 
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+
 
 class FedDaemon(RabbitMQAsyncClient):
     def __init__(self, connection_id: int):
-        signal.signal(signal.SIGINT, self.sig_handler)
         self.shutdown = False
+        self.exit_requested = False
+        self.healthy_since = None
+        self.disconnect_error = None
         self.connection = None
         self.federated_groups = []
         self.receive_queue = asyncio.Queue()
@@ -104,6 +113,8 @@ class FedDaemon(RabbitMQAsyncClient):
             connection = self.db.session.execute(query).scalar()
             self.fed_connection = connection
 
+            if self.fed_connection is None:
+                return
             if not self.fed_connection.enabled:
                 logger.warning(
                     f"Federation connection {self.fed_connection.display_name} is disabled"
@@ -146,24 +157,13 @@ class FedDaemon(RabbitMQAsyncClient):
         super().__init__(self.app.app_context())
         asyncio.run(self.federation_connect())
 
-        self.bind_queue()
-
     def stop(self, error: str | None):
         self.shutdown = True
-        self.update_connection_status(False, error)
-        super().stop(error)
-        logger.warning(
-            f"Federation connection {self.fed_connection.display_name} is shutting down..."
-        )
-        for stream in self.streams:
-            stream.cancel()
-
-        for task in self.background_tasks:
-            task.cancel()
-
-        asyncio.get_event_loop().call_soon(self.grpc_channel.close)
+        self.disconnect_error = error
+        self.session_task.cancel()
 
     def update_connection_status(self, connected: bool, error: str | None):
+        self.connected = connected
         self.fed_connection.connected = connected
         if error:
             self.fed_connection.last_error = error
@@ -174,7 +174,7 @@ class FedDaemon(RabbitMQAsyncClient):
             self.db.session.execute(
                 update(FederationConnection)
                 .filter_by(id=self.fed_connection.id)
-                .values(**self.fed_connection.serialize())
+                .values(connected=connected, last_error=self.fed_connection.last_error)
             )
             self.db.session.commit()
 
@@ -199,6 +199,7 @@ class FedDaemon(RabbitMQAsyncClient):
 
     def sig_handler(self, sig, frame):
         logger.warning(f"Caught CTRL+C, shutting down...")
+        self.exit_requested = True
         self.stop(None)
 
     def generate_subscription(self):
@@ -215,12 +216,27 @@ class FedDaemon(RabbitMQAsyncClient):
         return subscription
 
     async def federation_connect(self):
-        asyncio.get_event_loop().add_signal_handler(
+        self.session_task = asyncio.current_task()
+        asyncio.get_running_loop().add_signal_handler(
             signal.SIGINT, functools.partial(self.sig_handler, sig=signal.SIGINT, frame=None)
         )
+        try:
+            await self.run_connection()
+        except asyncio.CancelledError:
+            if not self.shutdown:
+                raise
+        except Exception as error:
+            self.disconnect_error = str(error)
+            raise
+        finally:
+            self._closing = True
+            if self.rabbit_connection and not (
+                self.rabbit_connection.is_closed or self.rabbit_connection.is_closing
+            ):
+                self.rabbit_connection.close()
+            self.update_connection_status(False, self.disconnect_error)
 
-        await self.connect()
-
+    async def run_connection(self):
         async with grpc.aio.secure_channel(
             f"{self.fed_connection.address}:{self.fed_connection.port}",
             self.channel_creds,
@@ -229,6 +245,7 @@ class FedDaemon(RabbitMQAsyncClient):
         ) as channel:
             self.stub = fig_pb2_grpc.FederatedChannelStub(channel)
             self.grpc_channel = channel
+            await self.connect()
             subscription = self.generate_subscription()
 
             async with asyncio.TaskGroup() as tg:
@@ -252,12 +269,6 @@ class FedDaemon(RabbitMQAsyncClient):
                     health_task = tg.create_task(self.check_health(self.stub))
                     self.background_tasks.add(health_task)
                     health_task.add_done_callback(self.background_tasks.discard)
-
-                self.connected = (
-                    self.grpc_channel.get_state() == grpc.ChannelConnectivity.READY
-                    or self.grpc_channel.get_state() == grpc.ChannelConnectivity.CONNECTING
-                ) and self.queue_bound
-                self.update_connection_status(self.connected, None)
 
     async def server_fed_groups_stream(self, stub, subscription):
         server_fed_groups = stub.ServerFederateGroupsStream(subscription)
@@ -294,8 +305,9 @@ class FedDaemon(RabbitMQAsyncClient):
         except BaseException as e:
             logger.error(f"Server Group Stream Error: {e}")
             logger.debug(traceback.format_exc())
-            await asyncio.sleep(self.fed_connection.reconnect_interval)
-            # await self.client_event_stream(stub, subscription)
+            raise
+        else:
+            raise ConnectionError("The federation server closed the server group stream")
 
     async def client_event_stream(self, stub, subscription):
         ts_version = fig_pb2.TakServerVersion()
@@ -329,6 +341,7 @@ class FedDaemon(RabbitMQAsyncClient):
 
                 if not federated_event.HasField("event"):
                     continue
+                self.mark_healthy()
 
                 if not self.rabbitmq_channel:
                     continue
@@ -370,8 +383,9 @@ class FedDaemon(RabbitMQAsyncClient):
         except BaseException as e:
             logger.error(f"Client Event Stream Error: {e}")
             logger.debug(traceback.format_exc())
-            await asyncio.sleep(self.fed_connection.reconnect_interval)
-            await self.client_event_stream(stub, subscription)
+            raise
+        else:
+            raise ConnectionError("The federation server closed the client event stream")
 
     def publish_cot(self, local_group: str, cot: str, uid: str):
         self.rabbitmq_channel.basic_publish(
@@ -439,6 +453,7 @@ class FedDaemon(RabbitMQAsyncClient):
         try:
             sub = await stub.ClientFederateGroupsStream(groups)
             logger.debug(f"{sub}")
+            self.mark_healthy()
         except asyncio.exceptions.CancelledError:
             # Don't show errors when the connection is manually shut down
             pass
@@ -469,8 +484,15 @@ class FedDaemon(RabbitMQAsyncClient):
             # this loop doesn't work if `await asyncio.sleep(5)` is the first line in the loop.
             logger.debug("Pinging federate server")
             await asyncio.sleep(self.app.config.get("OTS_FEDERATION_HEALTHCHECK_INTERVAL", 5))
-            health = await stub.HealthCheck(client_health)
+            health = await stub.HealthCheck(client_health, timeout=10)
             logger.debug(f"Server health is {health}")
+            if health.status == fig_pb2.ServerHealth.SERVING:
+                self.mark_healthy()
+
+    def mark_healthy(self):
+        if self.healthy_since is None:
+            self.healthy_since = time.monotonic()
+            self.update_connection_status(True, None)
 
     async def send_event(self, event):
         await self.stub.SendOneEvent(event)
@@ -478,8 +500,16 @@ class FedDaemon(RabbitMQAsyncClient):
     def event_deserializer(self, data: bytes):
         logger.warn(f"Got some bytes: {data.hex()}")
 
+    def on_close(self, channel, error):
+        super().on_close(channel, error)
+        # Without RabbitMQ this process can neither send nor deliver events, so end it
+        # and let main() reconnect
+        if not self._closing and self.queue_bound:
+            self.stop(str(error))
+
     def on_channel_open(self, channel):
         self.rabbitmq_channel = channel
+        channel.add_on_close_callback(self.on_close)
         self.rabbitmq_channel.exchange_declare("federation", durable=True, exchange_type="fanout")
         self.bind_queue()
 
@@ -508,12 +538,6 @@ class FedDaemon(RabbitMQAsyncClient):
             )
             self.queue_bound = True
             self._consuming = True
-            self.connected = (
-                self.grpc_channel.get_state() == grpc.ChannelConnectivity.READY
-                or self.grpc_channel.get_state() == grpc.ChannelConnectivity.CONNECTING
-            ) and self.queue_bound
-
-            self.update_connection_status(self.connected, None)
 
     def on_message(
         self,
@@ -691,12 +715,97 @@ class FedDaemon(RabbitMQAsyncClient):
 def args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--connection-id", type=int, default=None, required=True)
+    parser.add_argument("--retry", type=int, default=0, help=argparse.SUPPRESS)
     return parser.parse_args()
+
+
+def lock_connection(connection_id: int):
+    """Hold a lock for this connection, so re-enabling it cannot start a second process
+    while an earlier one waits to retry. Returns None where file locks are unavailable
+    and False when another process holds the lock."""
+    if fcntl is None:
+        return None
+    lock = open(os.path.join(tempfile.gettempdir(), f"ots_fed_daemon_{connection_id}.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        return False
+    return lock
+
+
+def enabled_connection(daemon, connection_id: int) -> FederationConnection | None:
+    """Read the connection again. None means it was disabled, deleted or unreadable."""
+    app = getattr(daemon, "app", None)
+    if app is None:
+        return None
+    try:
+        with app.app_context():
+            connection = db.session.execute(
+                select(FederationConnection).filter_by(id=connection_id)
+            ).scalar()
+            if connection is None or not connection.enabled:
+                return None
+            db.session.expunge(connection)
+            return connection
+    except BaseException as e:
+        logger.error(f"Failed to read federation connection {connection_id}: {e}")
+        return None
 
 
 def main():
     options = args()
-    FedDaemon(options.connection_id)
+    lock = lock_connection(options.connection_id)
+    if lock is False:
+        logger.info(f"Federation connection {options.connection_id} already has a process")
+        return
+
+    daemon = FedDaemon.__new__(FedDaemon)
+    try:
+        daemon.__init__(options.connection_id)
+    except (Exception, asyncio.CancelledError) as e:
+        logger.error(f"Federation connection {options.connection_id} failed: {e}")
+        logger.debug(traceback.format_exc())
+
+    if getattr(daemon, "exit_requested", False):
+        return
+
+    connection = enabled_connection(daemon, options.connection_id)
+    if connection is None:
+        return
+
+    # A connection that stayed up longer than this was working, so its retries start over
+    interval = max(connection.reconnect_interval or 0, 1)
+    healthy_since = getattr(daemon, "healthy_since", None)
+    was_stable = healthy_since is not None and time.monotonic() - healthy_since >= max(interval, 60)
+    retry = 1 if was_stable else options.retry + 1
+    if not connection.unlimited_retries and retry > connection.max_retries:
+        logger.warning(
+            f"Federation connection {connection.display_name} stopped after "
+            f"{connection.max_retries} retries"
+        )
+        return
+
+    logger.info(
+        f"Reconnecting federation connection {connection.display_name} in {interval} seconds "
+        f"(retry {retry})"
+    )
+    time.sleep(interval)
+    if lock:
+        lock.close()
+    # A fresh process starts each attempt from a clean state
+    os.execv(
+        sys.executable,
+        [
+            sys.executable,
+            "-m",
+            "opentakserver.fed_client.fed_daemon",
+            "--connection-id",
+            str(options.connection_id),
+            "--retry",
+            str(retry),
+        ],
+    )
 
 
 if __name__ == "__main__":
