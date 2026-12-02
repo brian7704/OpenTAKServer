@@ -22,7 +22,7 @@ msgstr ""
 
 #: PasswordValidator.py:13 blueprints/ots_api/user_api.py:195
 msgid "Passwords should not include @ or : characters"
-msgstr "密码不能包含“@”或“:”字符"
+msgstr "密码不应包含“@”或“:”字符"
 
 #: blueprints/marti_api/certificate_enrollment_api.py:123
 msgid "Invalid Certificate Common Name"
@@ -103,7 +103,7 @@ msgstr "请指定以 %(prefix)s 开头的群组名称过滤器 (groupNameFilter)
 #: blueprints/marti_api/group_marti_api.py:133
 #: blueprints/marti_api/group_marti_api.py:191
 msgid "groupNameFilter must end with either _READ or _WRITE"
-msgstr "群组名称过滤器 (groupNameFilter) 必须以 _READ 或 _WRITE 结尾"
+msgstr "请指定群组名称过滤器 (groupNameFilter) 必须以 _READ 或 _WRITE 结尾"
 
 #: blueprints/marti_api/group_marti_api.py:293
 #: blueprints/ots_api/group_api.py:365 blueprints/ots_api/user_api.py:587
