@@ -2,6 +2,7 @@ import json
 import math
 import re
 from datetime import datetime, timezone
+from urllib.parse import quote
 from xml.etree.ElementTree import Element, SubElement
 from flask import current_app as app
 
@@ -216,3 +217,9 @@ def bytes_to_gigabytes(size_bytes: int | None):
     if not size_bytes:
         return 0
     return round(size_bytes / 1024**3, 2)
+
+
+def rabbitmq_url(config) -> str:
+    username = quote(config.get("OTS_RABBITMQ_USERNAME"), safe="")
+    password = quote(config.get("OTS_RABBITMQ_PASSWORD"), safe="")
+    return f"amqp://{username}:{password}@{config.get('OTS_RABBITMQ_SERVER_ADDRESS')}"
