@@ -64,7 +64,7 @@ def get_missions():
         for group in groups:
             group_filters.append(GroupMission.group_id == group.group_id)
         if group_filters:
-            query = query.outerjoin(GroupMission).where(or_(*group_filters)).distinct(Mission.name)
+            query = query.outerjoin(GroupMission).where(or_(*group_filters))
 
     return paginate(query, Mission)
 
