@@ -4214,14 +4214,14 @@ files = [
 
 [[package]]
 name = "pika"
-version = "1.4.4"
+version = "1.5.0"
 description = "Pika Python AMQP Client Library"
 optional = false
 python-versions = ">=3.7"
 groups = ["main"]
 files = [
-    {file = "pika-1.4.4-py3-none-any.whl", hash = "sha256:48de960c97a93b55db06b8be4c53eb977c9c8a2754c57cdae9097abcbd70ce04"},
-    {file = "pika-1.4.4.tar.gz", hash = "sha256:8cfc8b33a5cb16e733bd60cffca9732c0d1d761ecd80a89f34ed7df2cd38d6d6"},
+    {file = "pika-1.5.0-py3-none-any.whl", hash = "sha256:bc474e3ffbfd8aeafa0ae05709e54b6d4bda13cb4cfeed8a8413df71e0f7f97a"},
+    {file = "pika-1.5.0.tar.gz", hash = "sha256:339afb9b2f55b31e03ebd1d96308e72e1d1d8e0e2c4ccea57d0f3d72fd10f333"},
 ]
 
 [package.extras]
@@ -7010,4 +7010,4 @@ testing = ["coverage[toml]", "zope.event", "zope.testing"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10, <3.15"
-content-hash = "fb654ca2b7bd881bbd1cc78f8e2bc6395c324f0a56766e8d495eadaf9c246ed2"
+content-hash = "556555a28be9f4c5a6d5322b20b9463475f6ea10f835cdbeb79e105fee07d80a"
