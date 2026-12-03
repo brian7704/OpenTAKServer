@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, TEXT, DateTime, ForeignKey, Integer, String
+from sqlalchemy import JSON, TEXT, Boolean, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from opentakserver.extensions import db
@@ -24,6 +24,9 @@ class CoT(db.Model):
     start: Mapped[datetime] = mapped_column(DateTime)
     stale: Mapped[datetime] = mapped_column(DateTime)
     xml: Mapped[str] = mapped_column(TEXT)
+    # True for CoT OTS received from the Meshtastic mesh (ATAK_PLUGIN_V2), which EUDs in the
+    # Meshtastic group are caught up on when they connect
+    from_meshtastic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     mission_name: Mapped[str] = mapped_column(
         String(255), ForeignKey("missions.name"), nullable=True
     )
