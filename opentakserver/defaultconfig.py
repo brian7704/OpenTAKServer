@@ -24,6 +24,7 @@ class DefaultConfig:
         "JP": {"name": "日本語", "language_code": "ja"},
         "NL": {"name": "Nederlands", "language_code": "nl"},
         "CN": {"name": "简化字", "language_code": "zh_Hans"},
+        "TW": {"name": "繁體中文", "language_code": "zh_Hant"},
         "SE": {"name": "Svenska", "language_code": "sv"},
         "TH": {"name": "ภาษาไทย", "language_code": "th"},
         "HU": {"name": "Magyar", "language_code": "hu"},
