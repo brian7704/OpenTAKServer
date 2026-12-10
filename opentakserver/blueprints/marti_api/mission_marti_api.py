@@ -2109,6 +2109,9 @@ def delete_content(mission_name: str | None = None, mission_guid: str | None = N
         )
     mission = mission[0]
 
+    if not mission_name:
+        mission_name = mission.name
+
     mission_change = MissionChange()
     mission_change.isFederatedChange = False
     mission_change.change_type = MissionChange.REMOVE_CONTENT
@@ -2195,7 +2198,7 @@ def delete_content(mission_name: str | None = None, mission_guid: str | None = N
             )
 
     event = generate_mission_change_cot(
-        eud_uid,
+        mission_name,
         mission,
         mission_change,
         content=content,
@@ -2213,7 +2216,7 @@ def delete_content(mission_name: str | None = None, mission_guid: str | None = N
     )
     channel = rabbit_connection.channel()
     channel.basic_publish(
-        exchange="missions", routing_key=f"missions.{mission_name}", body=json.dumps(body)
+        exchange="missions", routing_key=f"missions.{mission_name}", body=json.dumps(body).encode()
     )
     channel.close()
     rabbit_connection.close()
