@@ -66,7 +66,7 @@ class MissionChange(db.Model):
             "timestamp": iso8601_string_from_datetime(self.timestamp),
             "creatorUid": self.creator_uid if self.creator_uid else "",
             "serverTime": iso8601_string_from_datetime(self.server_time),
-            "missionGuid": self.mission_uid,
+            "missionGuid": self.mission.guid if self.mission else None,
         }
 
         if self.content_resource:
@@ -169,7 +169,7 @@ def generate_mission_change_cot(
         SubElement(details_tag, "location", {"lon": point.attrs["lon"], "lat": point.attrs["lat"]})
         # SubElement(mission_change_element, "contentUid").text = cot_event.attrs['uid']
 
-    if mission_uid:
+    if mission_uid and not cot_event:
         details_tag = SubElement(mission_change_element, "details")
         if mission_uid.color:
             details_tag.set("color", str(mission_uid.color))

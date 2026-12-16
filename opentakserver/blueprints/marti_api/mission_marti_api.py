@@ -2072,16 +2072,28 @@ def mission_contents(mission_name: str | None = None, mission_guid: str | None =
 @mission_marti_api.route("/Marti/api/missions/guid/<mission_guid>/contents", methods=["DELETE"])
 @mission_marti_api.route("/Marti/api/missions/<mission_name>/contents", methods=["DELETE"])
 def delete_content(mission_name: str | None = None, mission_guid: str | None = None):
+    uid = request.args.get("uid")
+    content_hash = request.args.get("hash")
+    if bool(uid) == bool(content_hash):
+        return jsonify({"success": False, "error": "Specify exactly one uid or hash"}), 400
+
     if "iTAK" not in request.user_agent.string:
         token = verify_token()
-        if not token or token["MISSION_NAME"] != mission_name:
+        if not token or not token.get("sub"):
+            return jsonify({"success": False, "error": gettext("Missing or invalid token")}), 401
+        if mission_name and token.get("MISSION_NAME") != mission_name:
+            return jsonify({"success": False, "error": gettext("Missing or invalid token")}), 401
+        if mission_guid and token.get("MISSION_GUID") != mission_guid:
             return jsonify({"success": False, "error": gettext("Missing or invalid token")}), 401
         eud_uid = token["sub"]
     else:
         # cert_is_valid will either be True or flask.Response. If it's flask.Response it indicates an error
         role = verify_itak_certificate(mission_name, mission_guid)
-        if isinstance(role, flask.Response):
-            return role
+        if isinstance(role, (flask.Response, tuple)):
+            return flask.make_response(role)
+        # The shared helper currently returns an ORM Row on success.
+        if not isinstance(role, MissionRole):
+            role = role[0]
         eud_uid = role.clientUid
 
     query = db.session.query(Mission)
@@ -2090,7 +2102,7 @@ def delete_content(mission_name: str | None = None, mission_guid: str | None = N
     if mission_name:
         mission = db.session.execute(query.filter_by(name=mission_name)).first()
     elif mission_guid:
-        mission = db.session.query(Mission).filter_by(guid=mission_guid).first()
+        mission = db.session.execute(query.filter_by(guid=mission_guid)).first()
 
     if not mission:
         logger.error(f"Mission not found: {mission_name} - {mission_guid}")
@@ -2108,20 +2120,27 @@ def delete_content(mission_name: str | None = None, mission_guid: str | None = N
             404,
         )
     mission = mission[0]
+    mission_name = mission.name  # Canonical name for either URL variant.
+
+    role = db.session.execute(db.select(MissionRole).filter_by(
+        mission_name=mission_name, clientUid=eud_uid
+    )).scalars().first()
+    if role is None or role.role_type not in (MissionRole.MISSION_OWNER, MissionRole.MISSION_SUBSCRIBER):
+        return jsonify({"success": False, "error": "MISSION_WRITE permission required"}), 403
 
     mission_change = MissionChange()
     mission_change.isFederatedChange = False
     mission_change.change_type = MissionChange.REMOVE_CONTENT
     mission_change.mission_name = mission_name
     mission_change.timestamp = datetime.datetime.now(datetime.timezone.utc)
-    mission_change.creator_uid = request.args.get("creatorUid")
+    mission_change.creator_uid = eud_uid
     mission_change.server_time = datetime.datetime.now(datetime.timezone.utc)
 
     mission_uid = None
     cot_event = None
-    if "uid" in request.args:
+    if uid:
         mission_uid = db.session.execute(
-            db.session.query(MissionUID).filter_by(uid=request.args.get("uid"))
+            db.session.query(MissionUID).filter_by(uid=uid, mission_name=mission_name)
         ).first()
         if not mission_uid:
             return (
@@ -2138,17 +2157,21 @@ def delete_content(mission_name: str | None = None, mission_guid: str | None = N
             mission_uid.mission_name = None
             mission_change.mission_uid = mission_uid.uid
         cot_event = db.session.execute(
-            db.session.query(CoT).filter_by(uid=request.args.get("uid"))
+            db.session.query(CoT).filter_by(uid=request.args.get("uid"), mission_name=mission.name)
         ).first()
         if cot_event:
             cot_event = cot_event[0]
-            cot_event.mission_name = None
-            db.session.add(cot_event)
             cot_event = BeautifulSoup(cot_event.xml, "xml").find("event")
+        # Retain history, but remove every version from this mission's active content.
+        db.session.execute(
+            update(CoT).where(
+                CoT.uid == request.args.get("uid"), CoT.mission_name == mission.name
+            ).values(mission_name=None)
+        )
 
     # Files will be kept in the DB so the mission log is correct and on disk in case it gets added back to a mission
     content = None
-    if "hash" in request.args:
+    if content_hash:
         content = db.session.execute(
             db.session.query(MissionContent).filter_by(hash=request.args.get("hash"))
         ).first()
@@ -2174,9 +2197,9 @@ def delete_content(mission_name: str | None = None, mission_guid: str | None = N
                     mission_name=mission_name, mission_content_id=content.id
                 )
             ).first()
-            if mission_content_mission:
-                db.session.delete(mission_content_mission[0])
-                db.session.commit()
+            if not mission_content_mission:
+                return jsonify({"success": False, "error": "Content is not in this mission"}), 404
+            db.session.delete(mission_content_mission[0])
         except BaseException as e:
             logger.error(f"Failed to delete content with hash {request.args.get('hash')}: {e}")
             logger.debug(traceback.format_exc())
@@ -2194,38 +2217,46 @@ def delete_content(mission_name: str | None = None, mission_guid: str | None = N
                 500,
             )
 
+    # Save removal and change history atomically. A durable notification outbox
+    # is still required before production deployment of this review candidate.
+    db.session.add(mission_change)
+    db.session.flush()
     event = generate_mission_change_cot(
-        eud_uid,
-        mission,
-        mission_change,
+        mission_name=mission.name,
+        mission=mission,
+        mission_change=mission_change,
         content=content,
         mission_uid=mission_uid,
         cot_event=cot_event,
     )
     body = {"uid": app.config.get("OTS_NODE_ID"), "cot": tostring(event).decode("utf-8")}
+    response_data = mission.to_json(include_content=False)
+    db.session.commit()
 
     rabbit_credentials = pika.PlainCredentials(
         app.config.get("OTS_RABBITMQ_USERNAME"), app.config.get("OTS_RABBITMQ_PASSWORD")
     )
     rabbit_host = app.config.get("OTS_RABBITMQ_SERVER_ADDRESS")
     rabbit_connection = pika.BlockingConnection(
-        pika.ConnectionParameters(host=rabbit_host, credentials=rabbit_credentials)
+        pika.ConnectionParameters(
+            host=rabbit_host, credentials=rabbit_credentials, socket_timeout=5,
+            stack_timeout=10, blocked_connection_timeout=5, connection_attempts=1,
+        )
     )
-    channel = rabbit_connection.channel()
-    channel.basic_publish(
-        exchange="missions", routing_key=f"missions.{mission_name}", body=json.dumps(body)
-    )
-    channel.close()
-    rabbit_connection.close()
-
-    db.session.add(mission_change)
-    db.session.commit()
+    try:
+        channel = rabbit_connection.channel()
+        channel.basic_publish(
+            exchange="missions", routing_key=f"missions.{mission_name}", body=json.dumps(body)
+        )
+        channel.close()
+    finally:
+        rabbit_connection.close()
 
     return jsonify(
         {
             "version": "3",
             "type": "Mission",
-            "data": [mission.to_json()],
+            "data": [response_data],
             "nodeId": app.config.get("OTS_NODE_ID"),
         }
     )

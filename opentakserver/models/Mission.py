@@ -94,7 +94,7 @@ class Mission(db.Model):
             "password": self.password,
         }
 
-    def to_json(self):
+    def to_json(self, *, include_content=True):
         url = request.url_root.replace("http://", "").replace("https://", "").replace("/", "")
         json = {
             "name": self.name,
@@ -115,14 +115,14 @@ class Mission(db.Model):
             "inviteOnly": self.invite_only if self.invite_only is not None else False,
             "expiration": self.expiration if self.expiration is not None else -1,
             "guid": self.guid or "",
-            "uids": [uid.to_json() for uid in self.uids],
-            "contents": [content.to_json() for content in self.contents],
+            "uids": [uid.to_json() for uid in self.uids] if include_content else [],
+            "contents": [content.to_json() for content in self.contents] if include_content else [],
             "passwordProtected": (
                 self.password_protected if self.password_protected is not None else False
             ),
-            "missionChanges": [mission_change.to_json() for mission_change in self.mission_changes],
+            "missionChanges": [mission_change.to_json() for mission_change in self.mission_changes] if include_content else [],
             "qr_code": f"{url}:{app.config.get('OTS_SSL_STREAMING_PORT')}:ssl,{url}-{app.config.get('OTS_MARTI_HTTPS_PORT')}-ssl-{self.name},{self.name}",
-            "owner": self.owner.to_json() if self.owner else None,
+            "owner": self.owner.to_json() if include_content and self.owner else None,
             "groups": [],
         }
 
