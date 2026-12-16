@@ -364,7 +364,7 @@ def get_missions():
         default_role = bleach.clean(default_role).lower() == "true"
 
     response = {
-        "version": 3,
+        "version": "3",
         "type": "Mission",
         "data": [],
         "nodeId": app.config.get("OTS_NODE_ID"),

@@ -48,7 +48,7 @@ class MissionUID(db.Model):
                 "type": self.cot_type,
                 "callsign": self.callsign,
                 "iconsetPath": self.iconset_path,
-                "color": int(self.color) if self.color is not None else -1,
+                "color": str(self.color) if self.color is not None else "-1",
                 "location": {"lat": self.latitude, "lon": self.longitude},
             },
         }
@@ -58,6 +58,6 @@ class MissionUID(db.Model):
             "type": self.cot_type,
             "callsign": self.callsign,
             "iconsetPath": self.iconset_path,
-            "color": int(self.color) if self.color is not None else -1,
+            "color": str(self.color) if self.color is not None else "-1",
             "location": {"lat": self.latitude, "lon": self.longitude},
         }
