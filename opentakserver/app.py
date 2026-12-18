@@ -92,7 +92,11 @@ except ModuleNotFoundError:
 def get_locale():
     if "language" in session:
         return session["language"]
-    return request.accept_languages.best_match(current_app.config.get("OTS_LANGUAGES").keys())
+    # OTS_LANGUAGES is keyed by country code, Accept-Language carries language codes
+    language_codes = [
+        language["language_code"] for language in current_app.config.get("OTS_LANGUAGES").values()
+    ]
+    return request.accept_languages.best_match(language_codes)
 
 
 def get_timezone():
