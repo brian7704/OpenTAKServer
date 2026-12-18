@@ -36,7 +36,8 @@ class Team(db.Model):
     }
 
     def get_team_color(self):
-        return self.colors[self.name]
+        # Clients may send any casing or a custom name, fall back to white
+        return self.colors.get(self.name.title(), "#FFFFFF")
 
     def serialize(self):
         return {
@@ -48,5 +49,5 @@ class Team(db.Model):
             "name": self.name,
             "chatroom": self.chatroom.to_json() if self.chatroom else None,
             "euds": [eud.to_json() for eud in self.euds] if self.euds else None,
-            "color": self.colors[self.name],
+            "color": self.get_team_color(),
         }
