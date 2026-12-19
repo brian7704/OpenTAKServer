@@ -23,7 +23,7 @@ msgstr ""
 
 #: PasswordValidator.py:13 blueprints/ots_api/user_api.py:195
 msgid "Passwords should not include @ or : characters"
-msgstr "يجب ألا تتضمن كلمات المرور الأحرف @ أو :"
+msgstr "يجب ألا تتضمن كلمات المرور الرمزين @ أو :"
 
 #: blueprints/marti_api/certificate_enrollment_api.py:123
 msgid "Invalid Certificate Common Name"
