@@ -36,8 +36,8 @@ class Team(db.Model):
     }
 
     def get_team_color(self):
-        # Clients may send any casing or a custom name, fall back to white
-        return self.colors.get(self.name.title(), "#FFFFFF")
+        # Clients may send any casing or a custom name, fall back to cyan
+        return self.colors.get(self.name.title(), "#00FFFF")
 
     def serialize(self):
         return {

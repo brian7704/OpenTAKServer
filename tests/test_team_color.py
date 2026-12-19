@@ -21,7 +21,7 @@ for module in pkgutil.iter_modules(opentakserver.models.__path__):
         ("Maroon", "#800000"),
         ("MAROON", "#800000"),
         ("dark blue", "#00008B"),
-        ("Not A Team", "#FFFFFF"),
+        ("Not A Team", "#00FFFF"),
     ],
 )
 def test_team_color(name, color):
