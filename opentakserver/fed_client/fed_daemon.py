@@ -10,6 +10,7 @@ import traceback
 import uuid
 from gettext import gettext
 from logging.handlers import TimedRotatingFileHandler
+from time import monotonic
 
 import colorlog
 import grpc
@@ -24,6 +25,7 @@ from sqlalchemy import select, update, delete, insert
 from collections.abc import AsyncIterable
 
 import opentakserver
+from opentakserver.fed_client.groups import outgoing_federate_groups
 from opentakserver.fed_client.RabbitMQAsyncClient import RabbitMQAsyncClient
 from opentakserver.fed_client.data_converter import federated_event2cot, cot2federated_event
 from opentakserver.models.Group import Group
@@ -96,6 +98,8 @@ class FedDaemon(RabbitMQAsyncClient):
         self.create_app()
 
         self.db = db
+        # user_id -> (expiry timestamp, names of the groups the user writes to)
+        self.sender_groups_cache: dict[int, tuple[float, set[str]]] = {}
 
         logger.debug("Initializing federation connection")
 
@@ -533,7 +537,15 @@ class FedDaemon(RabbitMQAsyncClient):
             if not federated_event:
                 return
 
-            for group in self.local_groups:
+            federate_groups = self.get_outgoing_federate_groups(body.get("user_id"))
+            if federate_groups is None:
+                logger.debug(
+                    f"Not federating {body.get('uid')}, the sender isn't in any group of "
+                    f"{self.fed_connection.display_name}"
+                )
+                return
+
+            for group in federate_groups:
                 federated_event.federateGroups.append(group)
 
             federate_provenance = fig_pb2.FederateProvenance()
@@ -582,6 +594,40 @@ class FedDaemon(RabbitMQAsyncClient):
             for group in federated_groups:
                 groups.append(group.group.name)
 
+        return groups
+
+    def get_outgoing_federate_groups(self, user_id: int | None) -> list[str] | None:
+        """
+        Returns the groups to label an outgoing event with, or None to not federate the event.
+        Only events from users who write (IN membership) to at least one of the connection's OUT
+        groups are federated, the same membership cot_parser uses to route the event locally.
+        """
+        if not self.local_groups:
+            return []
+
+        if self.app.config.get("OTS_ENABLE_LDAP"):
+            # LDAP group memberships aren't stored in the groups_users table
+            return list(self.local_groups)
+
+        return outgoing_federate_groups(self.local_groups, self.get_sender_groups(user_id))
+
+    def get_sender_groups(self, user_id: int | None) -> set[str]:
+        if user_id is None:
+            return set()
+
+        cached = self.sender_groups_cache.get(user_id)
+        if cached and cached[0] > monotonic():
+            return cached[1]
+
+        with self.app.app_context():
+            memberships = self.db.session.execute(
+                self.db.session.query(GroupUser).filter_by(
+                    user_id=user_id, direction=Group.IN, enabled=True
+                )
+            ).scalars()
+            groups = {membership.group.name for membership in memberships}
+
+        self.sender_groups_cache[user_id] = (monotonic() + 30, groups)
         return groups
 
     def get_all_groups(self) -> list:
