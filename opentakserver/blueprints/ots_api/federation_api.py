@@ -45,6 +45,17 @@ from opentakserver.certificate_authority import CertificateAuthority
 federation_blueprint = Blueprint("federation_blueprint", __name__)
 
 
+def start_fed_daemon(connection_id: int) -> None:
+    """Spawn a fed_daemon process for the given federation connection"""
+    path = os.path.dirname(sys.executable)
+    subprocess.Popen(
+        [os.path.join(path, "fed_daemon"), "--connection-id", str(connection_id)],
+        stdin=None,
+        stdout=None,
+        stderr=None,
+    )
+
+
 @federation_blueprint.route("/api/federation/token")
 @roles_required("administrator")
 def get_tokens():
@@ -194,7 +205,11 @@ def create_federation():
     try:
         fed_connection = FederationConnection()
         fed_connection.from_wtforms(form)
-        db.session.execute(insert(FederationConnection).values(**fed_connection.serialize()))
+        connection_id = db.session.execute(
+            insert(FederationConnection)
+            .values(**fed_connection.serialize())
+            .returning(FederationConnection.id)
+        ).scalar()
         db.session.commit()
     except BaseException as e:
         logger.error(f"Failed to create connection: {e}")
@@ -209,9 +224,10 @@ def create_federation():
             500,
         )
 
-    # TODO: Fork a fed client process here
+    if fed_connection.enabled:
+        start_fed_daemon(connection_id)
 
-    return jsonify({"success": True}), 200
+    return jsonify({"success": True, "id": connection_id}), 200
 
 
 @federation_blueprint.route("/api/federation", methods=["DELETE"])
@@ -298,14 +314,7 @@ def edit_federation():
                 channel.close()
                 rabbit_connection.close()
             else:
-                path = os.path.dirname(sys.executable)
-                subprocess.Popen(
-                    f"{os.path.join(path, 'fed_daemon')} --connection-id {updated_connection.id}",
-                    shell=True,
-                    stdin=None,
-                    stdout=None,
-                    stderr=None,
-                )
+                start_fed_daemon(updated_connection.id)
 
         return jsonify({"success": True})
     except BaseException as e:
