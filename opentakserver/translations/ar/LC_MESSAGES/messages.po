@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
 "POT-Creation-Date: 2026-11-11 11:26-0500\n"
-"PO-Revision-Date: 2026-11-20 19:13+0000\n"
+"PO-Revision-Date: 2026-12-19 14:30+0000\n"
 "Last-Translator: Ayman Elhag <outlawz@outlook.com>\n"
 "Language: ar\n"
 "Language-Team: Arabic <https://weblate.opentakserver.io/projects/"
@@ -244,7 +244,7 @@ msgstr "لم يتم العثور على الفريق: %(invitee)s"
 #: blueprints/marti_api/mission_marti_api.py:976
 #, python-format
 msgid "Invalid invitation type: %(invitation_type)s"
-msgstr "نوع الدعوة غير صالح: %(invitation_type)"
+msgstr "نوع الدعوة غير صالح: (invitation_type%)"
 
 #: blueprints/marti_api/mission_marti_api.py:1024
 #: blueprints/marti_api/mission_marti_api.py:1617
@@ -505,7 +505,7 @@ msgstr ""
 #: blueprints/ots_api/federation_api.py:743
 msgid "Invalid federate_group_id, group_id, or federation_id"
 msgstr ""
-"معرّف مجموعة الاتحاد غير صالح (federate_group_id، group_id، أو federation_id)."
+"معرّف مجموعة الاتحاد غير صالح (federate_group_idأو group_id أو federation_id)."
 
 #: blueprints/ots_api/federation_api.py:776
 msgid "Missing federate_group_id, group_id"
@@ -562,7 +562,7 @@ msgstr "فشل إضافة المجموعة %(name)s: %(e)s"
 #: blueprints/ots_api/group_api.py:342 blueprints/ots_api/user_api.py:562
 msgid "LDAP is enabled, please use your LDAP server to add users to groups"
 msgstr ""
-"تم تفعيل بروتوكول LDAP، يُرجى استخدام خادم LDAP الخاص بك لإضافة المستخدمين إلى "
+"تم تفعيل LDAP؛ يرجى استخدام خادم LDAP الخاص بك لإضافة المستخدمين إلى "
 "المجموعات."
 
 #: blueprints/ots_api/group_api.py:358
@@ -766,7 +766,7 @@ msgstr "يرجى تحديد اسم المستخدم وكلمة المرور ال
 #: blueprints/ots_api/user_api.py:182
 #, python-format
 msgid "Your password must be at least %(characters)s characters long"
-msgstr "يجب أن تتكون كلمة مرورك من 31 حرفًا على الأقل"
+msgstr "يجب أن تتكون كلمة مرورك من %(characters) حرفًا على الأقل"
 
 #: blueprints/ots_api/user_api.py:211
 #, python-format
