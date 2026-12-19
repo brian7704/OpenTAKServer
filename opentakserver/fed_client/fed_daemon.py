@@ -34,6 +34,7 @@ from opentakserver.defaultconfig import DefaultConfig
 
 from opentakserver.proto import fig_pb2_grpc, fig_pb2
 from opentakserver.proto.fig_pb2 import FederatedEvent
+from opentakserver.fed_client.tls import channel_options
 from pika.channel import Channel
 from pika.spec import Basic, BasicProperties
 
@@ -114,15 +115,20 @@ class FedDaemon(RabbitMQAsyncClient):
 
             self.local_groups = self.get_federated_groups()
 
+            root_certificates = open(
+                os.path.join(
+                    self.app.config.get("OTS_DATA_FOLDER"),
+                    "federation",
+                    f"{self.fed_connection.federate.serial_number}.pem",
+                ),
+                "rb",
+            ).read()
+            self.channel_options = channel_options(
+                root_certificates, self.fed_connection.federate.common_name
+            )
+
             self.channel_creds = grpc.ssl_channel_credentials(
-                open(
-                    os.path.join(
-                        self.app.config.get("OTS_DATA_FOLDER"),
-                        "federation",
-                        f"{self.fed_connection.federate.serial_number}.pem",
-                    ),
-                    "rb",
-                ).read(),
+                root_certificates,
                 open(
                     os.path.join(
                         self.app.config.get("OTS_CA_FOLDER"),
@@ -224,7 +230,7 @@ class FedDaemon(RabbitMQAsyncClient):
         async with grpc.aio.secure_channel(
             f"{self.fed_connection.address}:{self.fed_connection.port}",
             self.channel_creds,
-            options=(("grpc.ssl_target_name_override", self.fed_connection.federate.common_name),),
+            options=self.channel_options,
             compression=grpc.Compression.Gzip,
         ) as channel:
             self.stub = fig_pb2_grpc.FederatedChannelStub(channel)
