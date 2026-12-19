@@ -14,6 +14,8 @@ RUN python -m venv /app/venv
 ENV PATH="/app/venv/bin:$PATH"
 
 RUN pip install opentakserver
+# Decodes Meshtastic TAK V2 (ATAK_PLUGIN_V2) packets. Not on PyPI, so it can't be a regular dependency.
+RUN pip install https://github.com/meshtastic/TAKPacket-SDK/releases/download/v0.11.0/meshtastic_tak-0.11.0-py3-none-any.whl
 
 #RUN /app/venv/bin/flask --app /app/venv/lib/python3.13/site-packages/opentakserver/app.py ots create-ca
 #RUN /app/venv/bin/flask --app /app/venv/lib/python3.13/site-packages/opentakserver/app.py db upgrade

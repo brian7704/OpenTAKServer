@@ -155,6 +155,22 @@ class DefaultConfig:
     OTS_MESHTASTIC_DOWNLINK_CHANNELS = []
     OTS_MESHTASTIC_NODEINFO_INTERVAL = 3
     OTS_MESHTASTIC_GROUP = "Meshtastic"
+    # Send markers, shapes, routes, CASEVAC, emergencies and tasks from TAK clients to the mesh as
+    # ATAK_PLUGIN_V2 packets. Only Meshtastic firmware 2.8+ and current Meshtastic apps decode them.
+    OTS_MESHTASTIC_PUBLISH_MAP_ITEMS = False
+    # Minimum seconds between sending the same unchanged map item to the mesh again. A changed item
+    # waits OTS_MESHTASTIC_PUBLISH_INTERVAL seconds. Each cot_parser process throttles separately.
+    OTS_MESHTASTIC_MAP_ITEM_INTERVAL = 300
+    # At most this many map items are sent to the mesh per minute (CASEVAC and emergencies are
+    # never held back)
+    OTS_MESHTASTIC_MAP_ITEMS_PER_MINUTE = 10
+    # When an EUD in the Meshtastic group connects, send it the map items, alerts and broadcast
+    # GeoChat received from the mesh in this many past hours that haven't gone stale. 0 turns it off.
+    OTS_MESHTASTIC_REPLAY_HOURS = 24
+    OTS_MESHTASTIC_REPLAY_MAX_ITEMS = 200
+    # An EUD whose own radio sent its PLI over the mesh this recently already reaches the mesh, so
+    # OTS doesn't also send its PLI and map items there
+    OTS_MESHTASTIC_OWN_RADIO_SECONDS = 1800
 
     # Email settings
     OTS_ENABLE_EMAIL = os.getenv("OTS_ENABLE_EMAIL", "False").lower() in ["true", "1", "yes"]

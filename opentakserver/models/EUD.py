@@ -32,6 +32,9 @@ class EUD(db.Model):
     meshtastic_id: Mapped[int] = mapped_column(BigInteger, nullable=True)
     meshtastic_macaddr: Mapped[String] = mapped_column(String(255), nullable=True)
     last_meshtastic_publish: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+    # Last time this EUD's own radio sent its PLI over the mesh. While that is recent, OTS
+    # doesn't also send its PLI and map items to the mesh.
+    last_mesh_pli: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     points = relationship("Point", cascade="all, delete-orphan", back_populates="eud")
     cots = relationship("CoT", cascade="all, delete-orphan", back_populates="eud")
     casevacs = relationship("CasEvac", cascade="all, delete-orphan", back_populates="eud")
