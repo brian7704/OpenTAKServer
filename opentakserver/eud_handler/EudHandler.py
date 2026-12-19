@@ -490,7 +490,9 @@ class EudHandler(socketserver.BaseRequestHandler):
 
         self.rabbit_channel.basic_publish(
             exchange="federation",
-            body=json.dumps({"uid": self.uid, "cot": str(event)}),
+            body=json.dumps(
+                {"uid": self.uid, "cot": str(event), "user_id": self.user.id if self.user else None}
+            ),
             routing_key="outgoing_messages",
             properties=pika.BasicProperties(expiration="0"),
         )
