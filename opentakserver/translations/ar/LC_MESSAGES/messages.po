@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
 "POT-Creation-Date: 2026-11-11 11:26-0500\n"
-"PO-Revision-Date: 2026-12-19 14:30+0000\n"
+"PO-Revision-Date: 2026-12-19 15:06+0000\n"
 "Last-Translator: Ayman Elhag <outlawz@outlook.com>\n"
 "Language: ar\n"
 "Language-Team: Arabic <https://weblate.opentakserver.io/projects/"
@@ -27,7 +27,7 @@ msgstr "يجب ألا تتضمن كلمات المرور الرمزين @ أو :
 
 #: blueprints/marti_api/certificate_enrollment_api.py:123
 msgid "Invalid Certificate Common Name"
-msgstr "اسم الشهادة غير صالح"
+msgstr "الاسم الشائع للشهادة غير صالح"
 
 #: blueprints/marti_api/citrap_api.py:70
 msgid "client_uid not found"
