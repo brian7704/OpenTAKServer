@@ -61,7 +61,10 @@ class FederationConnection(db.Model):
         self.federate_id = form.federate_id.data
         self.fallback_connection = form.fallback_connection.data
         self.use_token_auth = form.use_token_auth.data
-        self.auth_token_type = form.auth_token_type.data.upper()
+        # auth_token_type is optional in the form, so it can be None or an empty string
+        self.auth_token_type = (
+            form.auth_token_type.data.upper() if form.auth_token_type.data else None
+        )
         self.auth_token = form.auth_token.data
         self.last_error = form.last_error.data
         self.description = form.description.data
@@ -96,7 +99,9 @@ class FederationConnection(db.Model):
     def to_json(self):
         return_value = self.serialize()
         return_value["id"] = self.id
-        return_value["auth_token_type"] = self.auth_token_type.value
+        return_value["auth_token_type"] = (
+            self.auth_token_type.value if self.auth_token_type else None
+        )
         return_value["federate"] = self.federate.to_json()
         return_value["fallback_connection"] = ""
         return return_value
