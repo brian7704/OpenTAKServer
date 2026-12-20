@@ -37,6 +37,7 @@ from flask_security.models import fsqla_v3
 from flask_security.models import fsqla_v3 as fsqla
 from flask_security.signals import user_registered
 from sqlalchemy import insert
+from werkzeug.datastructures import LanguageAccept
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import opentakserver
@@ -89,6 +90,15 @@ except ModuleNotFoundError:
     print("Mumble auth not supported on this platform")
 
 
+CHINESE_REGION_ALIASES = {
+    "zh-tw": "zh-hant",
+    "zh-hk": "zh-hant",
+    "zh-mo": "zh-hant",
+    "zh-cn": "zh-hans",
+    "zh-sg": "zh-hans",
+}
+
+
 def get_locale():
     if "language" in session:
         return session["language"]
@@ -96,7 +106,17 @@ def get_locale():
     language_codes = [
         language["language_code"] for language in current_app.config.get("OTS_LANGUAGES").values()
     ]
-    return request.accept_languages.best_match(language_codes)
+    configured_codes = {code.lower().replace("_", "-") for code in language_codes}
+    preferences = []
+    for tag, quality in request.accept_languages:
+        normalized_tag = tag.lower().replace("_", "-")
+        alias = CHINESE_REGION_ALIASES.get(normalized_tag)
+        # Preserve configured regional locales and never select an unavailable script.
+        if normalized_tag not in configured_codes and alias in configured_codes:
+            tag = alias
+        preferences.append((tag, quality))
+
+    return LanguageAccept(preferences).best_match(language_codes)
 
 
 def get_timezone():
