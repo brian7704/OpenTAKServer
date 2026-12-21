@@ -26,6 +26,7 @@ from collections.abc import AsyncIterable
 import opentakserver
 from opentakserver.fed_client.RabbitMQAsyncClient import RabbitMQAsyncClient
 from opentakserver.fed_client.data_converter import federated_event2cot, cot2federated_event
+from opentakserver.fed_client.routing import direct_message_destinations
 from opentakserver.models.Group import Group
 from opentakserver.models.GroupUser import GroupUser
 from opentakserver.models.WebAuthn import WebAuthn
@@ -337,6 +338,8 @@ class FedDaemon(RabbitMQAsyncClient):
                 if not string_event:
                     continue
 
+                local_groups = []
+
                 if self.fed_connection.federate.federate_group_mapping:
                     with self.app.app_context():
                         group_mappings = db.session.execute(
@@ -348,9 +351,7 @@ class FedDaemon(RabbitMQAsyncClient):
                             for mapping in group_mappings:
                                 mapping = mapping[0]
                                 if fed_group == mapping.federate_group.group_name:
-                                    self.publish_cot(
-                                        mapping.group.name, string_event, federated_event.event.uid
-                                    )
+                                    local_groups.append(mapping.group.name)
 
                 if (
                     self.fed_connection.federate.automatic_group_mapping
@@ -359,11 +360,22 @@ class FedDaemon(RabbitMQAsyncClient):
                     for fed_group in federated_event.federateGroups:
                         for local_group in self.local_groups:
                             if fed_group == local_group:
+                                local_groups.append(local_group)
 
-                                if string_event:
-                                    self.publish_cot(
-                                        local_group, string_event, federated_event.event.uid
-                                    )
+                if not local_groups:
+                    continue
+
+                # Direct messages only go to the addressed clients, like cot_parser does for
+                # local ones, instead of everyone in the mapped groups
+                destinations = direct_message_destinations(string_event)
+                if destinations:
+                    self.publish_direct_message(
+                        destinations, string_event, federated_event.event.uid
+                    )
+                    continue
+
+                for local_group in dict.fromkeys(local_groups):
+                    self.publish_cot(local_group, string_event, federated_event.event.uid)
 
         except asyncio.CancelledError:
             logger.debug("Client event stream is cancelled")
@@ -385,6 +397,22 @@ class FedDaemon(RabbitMQAsyncClient):
             ),
             properties=pika.BasicProperties(expiration=self.app.config.get("OTS_RABBITMQ_TTL")),
         )
+
+        self.rabbitmq_channel.basic_publish(
+            exchange="firehose",
+            body=json.dumps({"uid": uid, "cot": cot}),
+            routing_key="",
+            properties=pika.BasicProperties(expiration=self.app.config.get("OTS_RABBITMQ_TTL")),
+        )
+
+    def publish_direct_message(self, destinations: list[str], cot: str, uid: str):
+        for destination in destinations:
+            self.rabbitmq_channel.basic_publish(
+                exchange="dms",
+                routing_key=destination,
+                body=json.dumps({"cot": cot, "uid": uid}),
+                properties=pika.BasicProperties(expiration=self.app.config.get("OTS_RABBITMQ_TTL")),
+            )
 
         self.rabbitmq_channel.basic_publish(
             exchange="firehose",
