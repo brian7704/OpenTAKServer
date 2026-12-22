@@ -69,7 +69,7 @@ def mediamtx_webhook():
                     "{}/v3/config/paths/add/{}".format(
                         app.config.get("OTS_MEDIAMTX_API_ADDRESS"), path.path
                     ),
-                    json=json.loads(path.mediamtx_settings),
+                    json=path.get_mediamtx_settings(),
                 )
                 logger.debug("Init added {} {}".format(path, r.status_code))
 
@@ -132,7 +132,7 @@ def mediamtx_webhook():
                 "{}/v3/config/paths/patch/{}".format(
                     app.config.get("OTS_MEDIAMTX_API_ADDRESS"), path
                 ),
-                json=json.loads(video_stream.mediamtx_settings),
+                json=video_stream.get_mediamtx_settings(),
             )
             logger.debug("Ready Patched path {}: {} - {}".format(path, r.status_code, r.text))
         else:
@@ -328,7 +328,7 @@ def add_update_stream():
                 400,
             )
 
-        settings = json.loads(video.mediamtx_settings)
+        settings = video.get_mediamtx_settings()
 
         for setting in request.json:
             if setting == "csrf_token" or setting == "sourceOnDemand" or setting == "path":

@@ -37,6 +37,10 @@ class VideoStream(db.Model):
     user = relationship("User", back_populates="video_streams")
     recordings = relationship("VideoRecording", back_populates="video_stream")
 
+    def get_mediamtx_settings(self):
+        # cot_parser saves the streams it finds in CoTs without any settings
+        return json.loads(self.mediamtx_settings) if self.mediamtx_settings else {}
+
     def serialize(self):
         return {
             "network_timeout": self.network_timeout,
