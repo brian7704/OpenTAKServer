@@ -1,5 +1,4 @@
 import asyncio
-import traceback
 
 import flask_sqlalchemy
 import pika
@@ -23,38 +22,43 @@ class RabbitMQAsyncClient:
         self._closing = False
 
     async def connect(self):
-        try:
-            logger.info("Connecting...")
-            rabbit_credentials = pika.PlainCredentials(
-                self.context.app.config.get("OTS_RABBITMQ_USERNAME"),
-                self.context.app.config.get("OTS_RABBITMQ_PASSWORD"),
-            )
-            rabbit_host = self.context.app.config.get("OTS_RABBITMQ_SERVER_ADDRESS")
-
-            self.rabbit_connection = AsyncioConnection(
-                parameters=pika.ConnectionParameters(
-                    host=rabbit_host, credentials=rabbit_credentials
-                ),
-                on_open_callback=self.on_connection_open,
-            )
-
-            if not self.rabbit_connection.ioloop.is_running():
-                self.rabbit_connection.ioloop.run_forever()
-
-        except BaseException as e:
-            self.logger.error("Failed to connect to rabbitmq: {}".format(e))
-            logger.debug(traceback.format_exc())
+        logger.info("Connecting to RabbitMQ...")
+        rabbit_credentials = pika.PlainCredentials(
+            self.context.app.config.get("OTS_RABBITMQ_USERNAME"),
+            self.context.app.config.get("OTS_RABBITMQ_PASSWORD"),
+        )
+        rabbit_host = self.context.app.config.get("OTS_RABBITMQ_SERVER_ADDRESS")
+        self.rabbit_ready = asyncio.get_running_loop().create_future()
+        self.rabbit_connection = AsyncioConnection(
+            parameters=pika.ConnectionParameters(host=rabbit_host, credentials=rabbit_credentials),
+            on_open_callback=self.on_connection_open,
+            on_open_error_callback=self.on_connection_failed,
+            on_close_callback=self.on_close,
+        )
+        await asyncio.wait_for(self.rabbit_ready, 10)
 
     def on_connection_open(self, connection):
-        self.rabbit_connection.channel(on_open_callback=self.on_channel_open)
-        self.rabbit_connection.add_on_close_callback(self.on_close)
-        logger.info("on_connection_open")
+        connection.channel(on_open_callback=self.on_channel_ready)
+
+    def on_channel_ready(self, channel):
+        if not self.rabbit_ready.done():
+            try:
+                self.on_channel_open(channel)
+            except Exception as error:
+                self.rabbit_ready.set_exception(error)
+            else:
+                self.rabbit_ready.set_result(None)
+
+    def on_connection_failed(self, connection, error):
+        if not self.rabbit_ready.done():
+            self.rabbit_ready.set_exception(ConnectionError(f"RabbitMQ connection failed: {error}"))
 
     def on_channel_open(self, channel):
         raise NotImplemented
 
     def on_close(self, channel, error):
         self.logger.error("Closing RabbitMQ connection: {}".format(error))
+        self.on_connection_failed(channel, error)
 
     def on_message(self, unused_channel, basic_deliver, properties, body):
         raise NotImplemented
