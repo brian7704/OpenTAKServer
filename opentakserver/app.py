@@ -37,6 +37,7 @@ from flask_security.models import fsqla_v3
 from flask_security.models import fsqla_v3 as fsqla
 from flask_security.signals import user_registered
 from sqlalchemy import insert
+from werkzeug.datastructures import LanguageAccept
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import opentakserver
@@ -96,7 +97,19 @@ def get_locale():
     language_codes = [
         language["language_code"] for language in current_app.config.get("OTS_LANGUAGES").values()
     ]
-    return request.accept_languages.best_match(language_codes)
+    aliases = {
+        "zh-tw": "zh-hant",
+        "zh-hk": "zh-hant",
+        "zh-mo": "zh-hant",
+        "zh-cn": "zh-hans",
+        "zh-sg": "zh-hans",
+    }
+    configured = {code.lower().replace("_", "-") for code in language_codes}
+    # Only use aliases for available scripts without overriding a configured region.
+    aliases = {tag: script for tag, script in aliases.items() if tag not in configured and script in configured}
+    preferences = [(aliases.get(tag.lower().replace("_", "-"), tag), quality)
+                   for tag, quality in request.accept_languages]
+    return LanguageAccept(preferences).best_match(language_codes)
 
 
 def get_timezone():
