@@ -267,27 +267,7 @@ class FedDaemon(RabbitMQAsyncClient):
             with self.app.app_context():
                 async for group in server_fed_groups:
                     logger.debug(group)
-                    delete_query = delete(FederateGroupMapping).where(
-                        FederateGroupMapping.federation_id == self.fed_connection.federate_id
-                    )
-
-                    self.db.session.execute(delete_query)
-
-                    self.db.session.execute(
-                        delete(FederateGroups).where(
-                            FederateGroups.federation_id == self.fed_connection.federate_id
-                        )
-                    )
-
-                    self.db.session.commit()
-
-                    for federated_group_name in group.federateGroups:
-                        federated_group = FederateGroups()
-                        federated_group.federation_id = self.fed_connection.federate_id
-                        federated_group.group_name = federated_group_name
-                        self.db.session.add(federated_group)
-
-                    self.db.session.commit()
+                    self.sync_federate_groups(group)
 
         except asyncio.CancelledError:
             logger.debug("Server group stream is cancelled")
@@ -339,14 +319,17 @@ class FedDaemon(RabbitMQAsyncClient):
 
                 if self.fed_connection.federate.federate_group_mapping:
                     with self.app.app_context():
-                        group_mappings = db.session.execute(
-                            db.session.query(FederateGroupMapping).filter_by(
-                                federation_id=self.fed_connection.id
+                        group_mappings = db.session.scalars(
+                            select(FederateGroupMapping)
+                            .join(FederateGroupMapping.federate_group)
+                            .where(
+                                FederateGroupMapping.federation_id
+                                == self.fed_connection.federate_id,
+                                FederateGroups.federation_id == self.fed_connection.federate_id,
                             )
                         ).all()
                         for fed_group in federated_event.federateGroups:
                             for mapping in group_mappings:
-                                mapping = mapping[0]
                                 if fed_group == mapping.federate_group.group_name:
                                     self.publish_cot(
                                         mapping.group.name, string_event, federated_event.event.uid
@@ -568,6 +551,35 @@ class FedDaemon(RabbitMQAsyncClient):
                 client_fed_group = asyncio.create_task(self.client_fed_group_stream(self.stub))
                 self.background_tasks.add(client_fed_group)
                 client_fed_group.add_done_callback(self.background_tasks.discard)
+
+    def sync_federate_groups(self, group):
+        if group.HasField("streamUpdate") and not group.federateGroups:
+            return
+
+        federate_id = self.fed_connection.federate_id
+        # Multiple connections may receive updates for the same federate.
+        self.db.session.execute(
+            select(Federate.id).where(Federate.id == federate_id).with_for_update()
+        ).scalar_one()
+        existing = self.db.session.scalars(
+            select(FederateGroups).filter_by(federation_id=federate_id)
+        ).all()
+        announced = set(group.federateGroups)
+        removed_ids = [entry.id for entry in existing if entry.group_name not in announced]
+        if removed_ids:
+            self.db.session.execute(
+                delete(FederateGroupMapping).where(
+                    FederateGroupMapping.federate_group_id.in_(removed_ids)
+                )
+            )
+            self.db.session.execute(
+                delete(FederateGroups).where(FederateGroups.id.in_(removed_ids))
+            )
+
+        for name in sorted(announced - {entry.group_name for entry in existing}):
+            self.db.session.add(FederateGroups(federation_id=federate_id, group_name=name))
+
+        self.db.session.commit()
 
     def get_federated_groups(self):
         groups = []
