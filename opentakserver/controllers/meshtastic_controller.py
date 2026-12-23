@@ -146,10 +146,11 @@ class MeshtasticController(RabbitMQClient):
         if basic_deliver.routing_key.endswith("outgoing"):
             return
 
-        try:
-            meshtastic_channel_name = basic_deliver.routing_key.split(".")[3]
-        except IndexError:
+        # <root topic>.2.e.<channel>.<node id>, where the root topic can have several levels (msh.US)
+        topic_levels = basic_deliver.routing_key.split(".")
+        if len(topic_levels) < 4:
             return
+        meshtastic_channel_name = topic_levels[-2]
 
         se = mqtt_pb2.ServiceEnvelope()
 
