@@ -92,6 +92,8 @@ class FedDaemon(RabbitMQAsyncClient):
         self.app = None
         self.stub = None
         self.grpc_channel = None
+        self.event_stream = None
+        self.server_serving = None
 
         self.create_app()
 
@@ -232,6 +234,7 @@ class FedDaemon(RabbitMQAsyncClient):
             subscription = self.generate_subscription()
 
             async with asyncio.TaskGroup() as tg:
+                self.server_serving = asyncio.Event()
                 task = tg.create_task(self.server_fed_groups_stream(self.stub, subscription))
                 self.background_tasks.add(task)
                 task.add_done_callback(self.background_tasks.discard)
@@ -243,6 +246,11 @@ class FedDaemon(RabbitMQAsyncClient):
                 server_rol_task = tg.create_task(self.server_rol(self.stub))
                 self.background_tasks.add(server_rol_task)
                 server_rol_task.add_done_callback(self.background_tasks.discard)
+
+                await self.open_event_stream()
+                event_task = tg.create_task(self.watch_event_stream())
+                self.background_tasks.add(event_task)
+                event_task.add_done_callback(self.background_tasks.discard)
 
                 client_fed_group = tg.create_task(self.client_fed_group_stream(self.stub))
                 self.background_tasks.add(client_fed_group)
@@ -266,6 +274,8 @@ class FedDaemon(RabbitMQAsyncClient):
         try:
             with self.app.app_context():
                 async for group in server_fed_groups:
+                    if self.is_server_status_only(group):
+                        continue
                     logger.debug(group)
                     delete_query = delete(FederateGroupMapping).where(
                         FederateGroupMapping.federation_id == self.fed_connection.federate_id
@@ -449,16 +459,40 @@ class FedDaemon(RabbitMQAsyncClient):
 
     async def server_event_stream(self, stub, federated_event):
         self.send_queue.put_nowait(federated_event)
-
-        async def request_iterator():
-            message = self.send_queue.get_nowait()
-            yield message
-
-        messages = request_iterator()
-
-        server_event = await stub.ServerEventStream(messages)
-        logger.debug(f"server_response {server_event}")
         self.server_event_stream_connected = True
+
+    async def outgoing_events(self):
+        while not self.shutdown:
+            yield await self.send_queue.get()
+
+    async def watch_event_stream(self):
+        # The connection lasts as long as the server keeps the event stream open
+        await self.event_stream
+        raise ConnectionError("The federation server closed the event stream")
+
+    event_stream_startup_timeout = 10
+
+    async def open_event_stream(self):
+        # TAK Server registers the federate when its event stream opens.
+        try:
+            await asyncio.wait_for(self.server_serving.wait(), self.event_stream_startup_timeout)
+        except asyncio.TimeoutError:
+            logger.warning("No SERVING update from the federation server")
+        self.event_stream = self.stub.ServerEventStream(self.outgoing_events())
+        try:
+            await asyncio.wait_for(
+                self.event_stream.initial_metadata(), self.event_stream_startup_timeout
+            )
+        except asyncio.TimeoutError as error:
+            self.event_stream.cancel()
+            raise TimeoutError("Federation event stream did not acknowledge startup") from error
+
+    def is_server_status_only(self, group):
+        if not group.HasField("streamUpdate"):
+            return False
+        if group.streamUpdate.status == fig_pb2.ServerHealth.SERVING:
+            self.server_serving.set()
+        return not group.federateGroups
 
     async def check_health(self, stub):
         client_health = fig_pb2.ClientHealth()
