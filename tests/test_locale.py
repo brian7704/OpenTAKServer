@@ -46,48 +46,31 @@ def test_get_locale_matches_accept_language(locale_app, accept_language, expecte
         assert str(babel_get_locale()) == expected
 
 
-def test_get_locale_prefers_session_language(locale_app):
+@pytest.mark.parametrize("accept_language", ["*", "zh-HK"])
+def test_get_locale_prefers_session_language(locale_app, accept_language):
     locale_app.secret_key = "test"
-    with locale_app.test_request_context(headers={"Accept-Language": "*"}):
+    with locale_app.test_request_context(headers={"Accept-Language": accept_language}):
         session["language"] = "ja"
         assert str(babel_get_locale()) == "ja"
 
 
-@pytest.mark.parametrize("tag, unavailable", [("zh-HK", "zh_Hant"), ("zh-SG", "zh_Hans")])
-def test_get_locale_does_not_map_to_unconfigured_script(locale_app, tag, unavailable):
+@pytest.mark.parametrize(
+    "header, configured, expected",
+    [
+        ("zh-HK", {"US": "en", "CN": "zh_Hans"}, None),
+        ("zh-SG", {"US": "en", "TW": "zh_Hant"}, None),
+        ("zh-HK", {"HK": "zh_HK", "TW": "zh_Hant"}, "zh_HK"),
+        ("zh-HK;q=0, *;q=0.8", {"TW": "zh_Hant", "US": "en"}, "en"),
+    ],
+)
+def test_get_locale_respects_configured_languages(locale_app, header, configured, expected):
     locale_app.config["OTS_LANGUAGES"] = {
-        key: language
-        for key, language in locale_app.config["OTS_LANGUAGES"].items()
-        if language["language_code"] != unavailable
+        key: {"name": code, "language_code": code} for key, code in configured.items()
     }
-    with locale_app.test_request_context(headers={"Accept-Language": tag}):
-        assert get_locale() is None
-        assert str(babel_get_locale()) == "en"
-
-
-def test_get_locale_prefers_configured_regional_locale(locale_app):
-    locale_app.config["OTS_LANGUAGES"] = {
-        **locale_app.config["OTS_LANGUAGES"],
-        "HK": {"name": "繁體中文（香港）", "language_code": "zh_HK"},
-    }
-    with locale_app.test_request_context(headers={"Accept-Language": "zh-HK"}):
-        assert get_locale() == "zh_HK"
-
-
-def test_get_locale_respects_rejected_alias_with_wildcard(locale_app):
-    locale_app.config["OTS_LANGUAGES"] = {
-        "TW": locale_app.config["OTS_LANGUAGES"]["TW"],
-        "US": locale_app.config["OTS_LANGUAGES"]["US"],
-    }
-    with locale_app.test_request_context(headers={"Accept-Language": "zh-HK;q=0, *;q=0.8"}):
-        assert str(babel_get_locale()) == "en"
-
-
-def test_get_locale_prefers_session_language_over_chinese_alias(locale_app):
-    locale_app.secret_key = "test"
-    with locale_app.test_request_context(headers={"Accept-Language": "zh-HK"}):
-        session["language"] = "ja"
-        assert str(babel_get_locale()) == "ja"
+    with locale_app.test_request_context(headers={"Accept-Language": header}):
+        assert get_locale() == expected
+        if expected is None:
+            assert str(babel_get_locale()) == "en"
 
 
 def test_get_locale_for_http_request(locale_app):
