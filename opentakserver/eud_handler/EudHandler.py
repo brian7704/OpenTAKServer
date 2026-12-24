@@ -416,7 +416,9 @@ class EudHandler(socketserver.BaseRequestHandler):
                     self.close_connection()
                     return
                 elif not user.active:
-                    self.logger.warning("User {} is deactivated, disconnecting".format(username))
+                    self.logger.warning(
+                        "User {} is deactivated, disconnecting".format(user.username)
+                    )
                     self.close_connection()
                     return
                 elif self.common_name:
