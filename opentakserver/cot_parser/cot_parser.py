@@ -17,7 +17,6 @@ import colorlog
 import flask_sqlalchemy
 import pika
 import sqlalchemy.exc
-import unishox2
 import yaml
 from bs4 import BeautifulSoup
 from flask import Flask, jsonify
@@ -70,6 +69,7 @@ from opentakserver.models.FederateToken import FederateToken
 from opentakserver.models.FederateGroups import FederateGroups
 from opentakserver.models.FederationGroups import FederationGroups
 from opentakserver.proto import atak_pb2
+from opentakserver import meshtastic_tak_v2
 
 
 class CoTController:
@@ -84,6 +84,16 @@ class CoTController:
 
         self.rabbit_connection: pika.BlockingConnection = None
         self.rabbit_channel = None
+
+        # Created on first use, only when OTS_MESHTASTIC_PUBLISH_MAP_ITEMS is enabled
+        self.tak_v2_codec = None
+        self.tak_v2_unavailable = False
+        config = self.context.app.config
+        self.map_item_throttle = meshtastic_tak_v2.MapItemThrottle(
+            min_interval_seconds=config.get("OTS_MESHTASTIC_MAP_ITEM_INTERVAL", 300),
+            changed_interval_seconds=config.get("OTS_MESHTASTIC_PUBLISH_INTERVAL", 30),
+            max_per_minute=config.get("OTS_MESHTASTIC_MAP_ITEMS_PER_MINUTE", 10),
+        )
 
     def run(self):
         rabbit_credentials = pika.PlainCredentials(
@@ -104,9 +114,13 @@ class CoTController:
         self.rabbit_channel.basic_consume(
             queue="cot_parser", on_message_callback=self.on_message, auto_ack=False
         )
+        if self.context.app.config.get("OTS_ENABLE_MESHTASTIC") and self.context.app.config.get(
+            "OTS_MESHTASTIC_PUBLISH_MAP_ITEMS"
+        ):
+            self.rabbit_connection.call_later(15, self.flush_map_items_timer)
         self.rabbit_channel.start_consuming()
 
-    def insert_cot(self, soup, event, uid):
+    def insert_cot(self, soup, event, uid, from_meshtastic=False):
         start = datetime_from_iso8601_string(event.attrs["start"])
         stale = datetime_from_iso8601_string(event.attrs["stale"])
         timestamp = datetime_from_iso8601_string(event.attrs["time"])
@@ -129,6 +143,7 @@ class CoTController:
                     stale=stale,
                     mission_name=mission_name,
                     uid=event.attrs["uid"],
+                    from_meshtastic=from_meshtastic,
                 )
             )
 
@@ -140,7 +155,7 @@ class CoTController:
                 # We'll ignore this error and not insert this CoT so the EUD table can be populated
                 return None
 
-    def parse_point(self, event, uid, cot_id):
+    def parse_point(self, event, uid, cot_id, publish_to_meshtastic=True):
         # hae = Height above the WGS ellipsoid in meters
         # ce = Circular 1-sigma or a circular area about the location in meters
         # le = Linear 1-sigma error or an altitude range about the location in meters
@@ -268,7 +283,8 @@ class CoTController:
                 if event.find("takv") or event.find("__video") or event.find("contact") is not None:
                     self.socketio.emit("point", p.to_json(), namespace="/socket.io")
 
-                if self.context.app.config.get("OTS_ENABLE_MESHTASTIC"):
+                # CoT that came from the mesh (publish_to_meshtastic=False) isn't sent back to it
+                if publish_to_meshtastic and self.context.app.config.get("OTS_ENABLE_MESHTASTIC"):
                     try:
                         eud = self.db.session.execute(select(EUD).filter_by(uid=uid)).first()
 
@@ -276,6 +292,10 @@ class CoTController:
                             return res.inserted_primary_key[0]
 
                         eud = eud[0]
+
+                        # This EUD's own radio already puts its position on the mesh
+                        if self.has_own_radio(eud):
+                            return res.inserted_primary_key[0]
 
                         now = datetime.now(timezone.utc)
                         if eud.last_meshtastic_publish is None or (
@@ -342,12 +362,14 @@ class CoTController:
                                         self.get_protobuf(encoded_message, uid=p.device_uid)
                                     )
 
+                                    # Uncompressed so firmware 2.8 radios, which no longer
+                                    # decompress portnum 72, can read it too
                                     tak_packet = atak_pb2.TAKPacket()
-                                    tak_packet.is_compressed = True
-                                    tak_packet.contact.device_callsign, size = unishox2.compress(
-                                        eud.uid
+                                    tak_packet.is_compressed = False
+                                    tak_packet.contact.device_callsign = (
+                                        meshtastic_tak_v2.legacy_bytes(eud.uid)
                                     )
-                                    tak_packet.contact.callsign, size = unishox2.compress(
+                                    tak_packet.contact.callsign = meshtastic_tak_v2.legacy_bytes(
                                         eud.callsign
                                     )
                                     tak_packet.group.team = (
@@ -409,6 +431,10 @@ class CoTController:
         mesh_packet.to = to_id
         mesh_packet.want_ack = False
         mesh_packet.hop_limit = 3
+        # Firmware 2.8 drops a packet whose hop_start is lower than its hop_limit as corrupt
+        # (Router "pre-hop drop"), so a packet originating here must start with both equal,
+        # as one originating on a radio does.
+        mesh_packet.hop_start = mesh_packet.hop_limit
         mesh_packet.decoded.CopyFrom(payload)
 
         service_envelope = mqtt_pb2.ServiceEnvelope()
@@ -418,7 +444,7 @@ class CoTController:
 
         return service_envelope
 
-    def parse_geochat(self, event, cot_id, point_pk):
+    def parse_geochat(self, event, cot_id, point_pk, publish_to_meshtastic=True):
         chat = event.find("__chat")
         if chat:
             chat_group = event.find("chatgrp")
@@ -459,22 +485,27 @@ class CoTController:
                     # TODO: Check if remarks can be edited and if so do an update here
                     self.db.session.rollback()
 
-            if self.context.app.config.get("OTS_ENABLE_MESHTASTIC"):
+            # GeoChat that came from the mesh (publish_to_meshtastic=False) isn't sent back to it
+            if publish_to_meshtastic and self.context.app.config.get("OTS_ENABLE_MESHTASTIC"):
                 try:
                     with self.context:
                         from_eud = self.db.session.execute(
                             self.db.session.query(EUD).filter_by(uid=chat_group.attrs["uid0"])
                         ).first()[0]
 
+                        # Uncompressed so firmware 2.8 radios, which no longer
+                        # decompress portnum 72, can read it too
                         tak_packet = atak_pb2.TAKPacket()
-                        tak_packet.contact.device_callsign, size = unishox2.compress(
+                        tak_packet.contact.device_callsign = meshtastic_tak_v2.legacy_bytes(
                             chat_group.attrs["uid0"]
                         )
-                        tak_packet.contact.callsign, size = unishox2.compress(from_eud.callsign)
-                        tak_packet.chat.message, size = unishox2.compress(remarks.text)
+                        tak_packet.contact.callsign = meshtastic_tak_v2.legacy_bytes(
+                            from_eud.callsign
+                        )
+                        tak_packet.chat.message = meshtastic_tak_v2.legacy_bytes(remarks.text)
                         tak_packet.group.team = from_eud.team.name.replace(" ", "_")
                         tak_packet.group.role = from_eud.team_role.replace(" ", "")
-                        tak_packet.is_compressed = True
+                        tak_packet.is_compressed = False
 
                         send_meshtastic_text = False
                         dest = event.find("dest")
@@ -493,16 +524,23 @@ class CoTController:
                                 # DM to an EUD running the Meshtastic ATAK Plugin
                                 to_id = BROADCAST_NUM
 
-                            tak_packet.chat.to, size = unishox2.compress(to)
+                            tak_packet.chat.to = meshtastic_tak_v2.legacy_bytes(to)
                         else:
                             # This goes to a chat room
                             to = chat.attrs["chatroom"]
                             to_id = BROADCAST_NUM
-                            tak_packet.chat.to, size = unishox2.compress(to)
+                            tak_packet.chat.to = meshtastic_tak_v2.legacy_bytes(to)
 
                             # By only sending a Meshtastic Data packet and not a TAK Packet, both the Meshtastic app
                             # and the Meshtastic ATAK plugin will receive the message
                             send_meshtastic_text = to == "All Chat Rooms"
+
+                        if not send_meshtastic_text and meshtastic_tak_v2.fit_legacy_chat(
+                            tak_packet
+                        ):
+                            self.logger.warning(
+                                "Shortened a GeoChat to fit in one Meshtastic packet"
+                            )
 
                         if send_meshtastic_text:
                             self.logger.debug("Publishing text to Meshtastic devices")
@@ -649,17 +687,95 @@ class CoTController:
                         self.logger.error("Failed to set alert cancel time: {}".format(e))
                         self.logger.debug(traceback.format_exc())
 
+    # Older ATAK versions, and Meshtastic's TAK V2 rebuild of a CASEVAC, use these spellings
+    CASEVAC_ATTRIBUTE_ALIASES = {
+        "non_us_military": "nonus_military",
+        "non_us_civilian": "nonus_civilian",
+    }
+    # Newer ATAK and iTAK send these as numbers, which is what the casevac table stores. Older
+    # clients and Meshtastic's TAK V2 rebuild send the names. Same mapping as TAKPacket-SDK.
+    CASEVAC_ENUM_NAMES = {
+        "hlz_marking": {
+            "Panels": 1,
+            "Pyro": 2,
+            "Pyrotechnic": 2,
+            "Smoke": 3,
+            "None": 4,
+            "Other": 5,
+        },
+        "security": {
+            "N": 1,
+            "No Enemy": 1,
+            "P": 2,
+            "Possible Enemy": 2,
+            "E": 3,
+            "Enemy In Area": 3,
+            "X": 4,
+            "Enemy In Armed Contact": 4,
+        },
+    }
+
+    @staticmethod
+    def typed_attrs(model, raw: dict, aliases=None, enum_names=None, skip=()) -> dict:
+        """Map XML attributes onto a model's columns, converted to each column's type.
+
+        An attribute without a column, or a value that can't be converted, is left out
+        instead of failing the whole insert.
+        """
+        columns = model.__table__.columns
+        attrs = {}
+        for name, value in raw.items():
+            name = (aliases or {}).get(name, name)
+            if name not in columns or name in skip:
+                continue
+            value = (enum_names or {}).get(name, {}).get(value, value)
+            try:
+                python_type = columns[name].type.python_type
+            except NotImplementedError:
+                python_type = str
+            if python_type is bool:
+                if str(value).lower() not in ("true", "false"):
+                    continue
+                value = str(value).lower() == "true"
+            elif python_type is int:
+                try:
+                    value = int(value)
+                except ValueError:
+                    continue
+            elif python_type is float:
+                try:
+                    value = float(value)
+                except ValueError:
+                    continue
+            attrs[name] = value
+        return attrs
+
+    def casevac_attrs(self, event, medevac) -> dict:
+        """<_medevac_> attributes for the casevac table. The title is required, so a sparse
+        CASEVAC (such as one rebuilt from the mesh) gets the contact callsign or event UID."""
+        attrs = self.typed_attrs(
+            CasEvac,
+            medevac.attrs,
+            self.CASEVAC_ATTRIBUTE_ALIASES,
+            self.CASEVAC_ENUM_NAMES,
+            skip=("id", "uid", "sender_uid", "timestamp", "point_id", "cot_id"),
+        )
+        if not attrs.get("title"):
+            contact = event.find("contact")
+            if contact and contact.attrs.get("callsign"):
+                attrs["title"] = contact.attrs["callsign"]
+            else:
+                attrs["title"] = event.attrs["uid"]
+        return attrs
+
     def parse_casevac(self, event, uid, point_pk, cot_pk):
         medevac = event.find("_medevac_")
         if medevac:
             zmist = medevac.find("zMist")
-            with self.context:
-                for a in medevac.attrs:
-                    if medevac.attrs[a].lower() == "true":
-                        medevac.attrs[a] = True
-                    elif medevac.attrs[a].lower() == "false":
-                        medevac.attrs[a] = False
 
+            attrs = self.casevac_attrs(event, medevac)
+
+            with self.context:
                 try:
                     self.db.session.execute(
                         insert(CasEvac).values(
@@ -668,27 +784,30 @@ class CoTController:
                             uid=event.attrs["uid"],
                             point_id=point_pk,
                             cot_id=cot_pk,
-                            **medevac.attrs,
+                            **attrs,
                         )
                     )
 
                     if zmist:
                         self.db.session.execute(
-                            insert(ZMIST).values(casevac_uid=event.attrs["uid"], **zmist.attrs)
+                            insert(ZMIST).values(
+                                casevac_uid=event.attrs["uid"],
+                                **self.typed_attrs(ZMIST, zmist.attrs, skip=("id", "casevac_uid")),
+                            )
                         )
                 except exc.IntegrityError as e:
                     self.db.session.rollback()
                     self.db.session.execute(
-                        update(CasEvac)
-                        .where(CasEvac.uid == event.attrs["uid"])
-                        .values(**medevac.attrs)
+                        update(CasEvac).where(CasEvac.uid == event.attrs["uid"]).values(**attrs)
                     )
 
                     if zmist:
                         self.db.session.execute(
                             update(ZMIST)
                             .where(CasEvac.uid == event.attrs["uid"])
-                            .values(**zmist.attrs)
+                            .values(
+                                **self.typed_attrs(ZMIST, zmist.attrs, skip=("id", "casevac_uid"))
+                            )
                         )
                 self.db.session.commit()
 
@@ -938,6 +1057,158 @@ class CoTController:
                 ),
             )
             self.logger.debug("Published message to " + routing_key)
+
+    def get_tak_v2_codec(self):
+        if self.tak_v2_codec is None and not self.tak_v2_unavailable:
+            try:
+                self.tak_v2_codec = meshtastic_tak_v2.TakV2Codec()
+            except meshtastic_tak_v2.TakV2Error as e:
+                self.tak_v2_unavailable = True
+                self.logger.error(f"Can't send map items to Meshtastic: {e}")
+        return self.tak_v2_codec
+
+    def flush_map_items_timer(self):
+        try:
+            self.flush_map_items()
+        finally:
+            self.rabbit_connection.call_later(15, self.flush_map_items_timer)
+
+    def flush_map_items(self):
+        """Send map items the throttle held back earlier, once it allows them."""
+        for payload, from_id, uid, item_uid in self.map_item_throttle.due():
+            try:
+                self.send_map_item_to_meshtastic(payload, from_id, uid, item_uid)
+            except BaseException as e:
+                self.logger.error(f"Failed to send held back map item to Meshtastic: {e}")
+
+    def send_map_item_to_meshtastic(self, payload: bytes, from_id: int, uid: str, item_uid: str):
+        data = mesh_pb2.Data()
+        data.portnum = portnums_pb2.ATAK_PLUGIN_V2
+        data.payload = payload
+        self.publish_to_meshtastic(self.get_protobuf(data, uid=uid, from_id=from_id))
+        self.logger.debug(f"Sent {item_uid} to Meshtastic ({len(payload)} bytes)")
+
+    def expire_deleted_items(self, event):
+        """Mark stored CoT for a deleted item as stale.
+
+        Deleting a marker in the web UI (or a t-x-d-d from a TAK client) removes it from TAK
+        clients' maps, but its stored CoT would otherwise still be replayed to EUDs that
+        reconnect (see EudHandler.replay_meshtastic_items).
+        """
+        uids = {event.attrs.get("uid")}
+        uids.update(link.attrs.get("uid") for link in event.find_all("link"))
+        uids.discard(None)
+        uids.discard("")
+        if not uids:
+            return
+        try:
+            with self.context:
+                self.db.session.execute(
+                    update(CoT)
+                    .where(CoT.uid.in_(uids), CoT.type != "t-x-d-d")
+                    .values(stale=datetime.now(timezone.utc))
+                )
+                self.db.session.commit()
+        except BaseException as e:
+            self.logger.error(f"Failed to expire deleted items {uids}: {e}")
+            self.logger.debug(traceback.format_exc())
+
+    def has_own_radio(self, eud) -> bool:
+        """True if this EUD's own radio sent its PLI over the mesh recently, so the EUD reaches
+        the mesh by itself and OTS shouldn't send its traffic there too."""
+        seconds = self.context.app.config.get("OTS_MESHTASTIC_OWN_RADIO_SECONDS", 1800)
+        last = getattr(eud, "last_mesh_pli", None)
+        if not seconds or not isinstance(last, datetime):
+            return False
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - last).total_seconds() < seconds
+
+    def may_publish_to_meshtastic(self, user_id) -> bool:
+        """False if the user's IN groups don't include the Meshtastic group. Users without IN
+        groups use __ANON__ (see route_cot) and are allowed. Call inside the app context."""
+        memberships = (
+            self.db.session.execute(
+                select(GroupUser).filter_by(user_id=user_id, direction=Group.IN, enabled=True)
+            )
+            .scalars()
+            .all()
+        )
+        if not memberships:
+            return True
+        meshtastic_group = self.context.app.config.get("OTS_MESHTASTIC_GROUP")
+        return any(m.group.name == meshtastic_group for m in memberships)
+
+    def publish_map_item_to_meshtastic(
+        self, cot: str, event, uid: str | None, user_id: int | None = None
+    ):
+        """Send a marker, shape, route, CASEVAC, emergency or task to the mesh as ATAK_PLUGIN_V2.
+
+        Off unless OTS_MESHTASTIC_PUBLISH_MAP_ITEMS is enabled. Only broadcast items from TAK
+        clients are sent: server generated CoT (ADS-B, AIS, the web UI) has no sender UID here,
+        items from EUDs on the mesh are already there, and items addressed to particular users
+        or to a Data Sync mission (any <dest>) would reach everyone on the mesh.
+        """
+        config = self.context.app.config
+        if not config.get("OTS_ENABLE_MESHTASTIC") or not config.get(
+            "OTS_MESHTASTIC_PUBLISH_MAP_ITEMS"
+        ):
+            return
+        if not uid:
+            return
+
+        # PLI and GeoChat are already published to the mesh as legacy TAKPacket messages.
+        # Skip them, pings, deletes and other protocol traffic before doing any parsing.
+        # Tasks (t-s) are map items.
+        cot_type = event.attrs.get("type", "")
+        if event.find("takv") or cot_type.startswith(("b-t-f", "t-x-")):
+            return
+        if event.find("dest"):
+            return
+
+        try:
+            with self.context:
+                eud = self.db.session.execute(select(EUD).filter_by(uid=uid)).first()
+                if not eud or eud[0].platform == "Meshtastic":
+                    return
+                if user_id and not self.may_publish_to_meshtastic(user_id):
+                    return
+                # A phone with its own radio on the mesh has already sent the item there
+                if self.has_own_radio(eud[0]):
+                    return
+                from_id = eud[0].meshtastic_id
+
+            codec = self.get_tak_v2_codec()
+            if not codec:
+                return
+
+            try:
+                encoded = codec.encode(cot)
+            except meshtastic_tak_v2.TakV2Error as e:
+                self.logger.warning(
+                    f"Not sending {cot_type} {event.attrs.get('uid')} to Meshtastic: {e}"
+                )
+                return
+
+            if encoded.variant not in meshtastic_tak_v2.MAP_ITEM_VARIANTS:
+                return
+
+            self.flush_map_items()
+            item = (encoded.payload, from_id, uid, encoded.uid)
+            if not self.map_item_throttle.offer(
+                encoded.uid,
+                encoded.content_digest,
+                encoded.variant,
+                encoded.stale_seconds,
+                item,
+            ):
+                self.logger.debug(f"Holding back {encoded.uid}, it was sent to Meshtastic recently")
+                return
+
+            self.send_map_item_to_meshtastic(*item)
+        except BaseException as e:
+            self.logger.error(f"Failed to send map item to Meshtastic: {e}")
+            self.logger.debug(traceback.format_exc())
 
     def get_meshtastic_channels(self):
         with self.context:
@@ -1246,10 +1517,16 @@ class CoTController:
             if uid == self.context.app.config["OTS_NODE_ID"]:
                 uid = None
 
+            # Set by the Meshtastic controller for ATAK_PLUGIN_V2 CoT it received from the mesh.
+            # It has already routed that CoT to TAK clients and it must not be sent back to the mesh.
+            from_meshtastic = bool(body.get("from_meshtastic"))
+
             if event:
-                cot_pk = self.insert_cot(soup, event, uid)
-                point_pk = self.parse_point(event, uid, cot_pk)
-                self.parse_geochat(event, cot_pk, point_pk)
+                if event.attrs.get("type") == "t-x-d-d":
+                    self.expire_deleted_items(event)
+                cot_pk = self.insert_cot(soup, event, uid, from_meshtastic)
+                point_pk = self.parse_point(event, uid, cot_pk, not from_meshtastic)
+                self.parse_geochat(event, cot_pk, point_pk, not from_meshtastic)
                 self.parse_video(event, cot_pk)
                 self.parse_alert(event, uid, point_pk, cot_pk)
                 self.parse_casevac(event, uid, point_pk, cot_pk)
@@ -1257,7 +1534,11 @@ class CoTController:
                 self.parse_rbline(event, uid, point_pk, cot_pk)
                 self.parse_stats(event, uid)
                 self.generate_mission_change(uid, event)
-                self.route_cot(event, uid, body.get("user_id"))
+                if not from_meshtastic:
+                    self.route_cot(event, uid, body.get("user_id"))
+                    self.publish_map_item_to_meshtastic(
+                        body["cot"], event, uid, body.get("user_id")
+                    )
                 self.rabbit_channel.basic_ack(delivery_tag=basic_deliver.delivery_tag)
 
                 # EUD went offline
