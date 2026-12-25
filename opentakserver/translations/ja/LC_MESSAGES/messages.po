@@ -8,21 +8,21 @@ msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
 "POT-Creation-Date: 2026-10-23 07:41-0400\n"
-"PO-Revision-Date: 2026-09-25 04:47+0000\n"
-"Last-Translator: Brian Wallen <bwallen@gmail.com>\n"
+"PO-Revision-Date: 2026-12-25 07:02+0000\n"
+"Last-Translator: ito keisuke <jyup.ect@gmail.com>\n"
 "Language: ja\n"
-"Language-Team: Japanese "
-"<https://weblate.opentakserver.io/projects/opentakserver/opentakserver/ja/>"
-"\n"
+"Language-Team: Japanese <https://weblate.opentakserver.io/projects/"
+"opentakserver/opentakserver/ja/>\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.18.0\n"
+"X-Generator: Weblate 2026.10.1\n"
 
 #: PasswordValidator.py:13 blueprints/ots_api/user_api.py:195
 msgid "Passwords should not include @ or : characters"
-msgstr ""
+msgstr "パスワードには @ または : の文字を含めないでください"
 
 #: blueprints/marti_api/certificate_enrollment_api.py:123
 #, fuzzy
@@ -35,9 +35,8 @@ msgid "client_uid not found"
 msgstr "ビデオが見つかりません"
 
 #: blueprints/marti_api/citrap_api.py:88
-#, fuzzy
 msgid "report.xml not found"
-msgstr "ビデオが見つかりません"
+msgstr "report.xmlが見つかりません"
 
 #: blueprints/marti_api/citrap_api.py:96
 #, fuzzy
@@ -56,7 +55,7 @@ msgstr "無効な証明書"
 
 #: blueprints/marti_api/citrap_api.py:296
 msgid "Forbidden"
-msgstr ""
+msgstr "アクセスが拒否されました"
 
 #: blueprints/marti_api/cot_marti_api.py:32
 #, python-format
@@ -674,42 +673,48 @@ msgstr "ユーザー名と新しいパスワードを指定してください"
 #: blueprints/ots_api/user_api.py:182
 #, python-format
 msgid "Your password must be at least %(characters)s characters long"
-msgstr ""
+msgstr "パスワードは %(characters)s 文字以上である必要があります"
 
 #: blueprints/ots_api/user_api.py:211
 #, python-format
 msgid "Could not find user %(username)s"
-msgstr ""
+msgstr "%(username)sというユーザーは見つかりませんでした"
 
 #: blueprints/ots_api/user_api.py:227
 msgid "LDAP is enabled, please use your LDAP server to deactivate users"
 msgstr ""
+"LDAPが有効になっています。ユーザーを無効化するには、LDAPサーバーを使用してく"
+"ださい"
 
 #: blueprints/ots_api/user_api.py:238
 msgid "Please specify the username to deactivate"
-msgstr ""
+msgstr "無効化するユーザー名を指定してください"
 
 #: blueprints/ots_api/user_api.py:263
 #, python-format
 msgid "%(username)s is already deactivated"
-msgstr ""
+msgstr "%(username)s は既に無効化されています"
 
 #: blueprints/ots_api/user_api.py:277
 msgid "LDAP is enabled, please use your LDAP server to activate users"
 msgstr ""
+"LDAPが有効になっています。ユーザーを有効化するには、LDAPサーバーを使用してく"
+"ださい"
 
 #: blueprints/ots_api/user_api.py:288
 msgid "Please specify the username to activate"
-msgstr ""
+msgstr "有効化するユーザー名を指定してください"
 
 #: blueprints/ots_api/user_api.py:313
 #, python-format
 msgid "%(username)s is already activated"
-msgstr ""
+msgstr "%(username)sはすでに有効化されています"
 
 #: blueprints/ots_api/user_api.py:327
 msgid "LDAP is enabled, please use your LDAP server to assign roles"
 msgstr ""
+"LDAPが有効になっています。ロールを割り当てるには、LDAPサーバーを使用してくだ"
+"さい。"
 
 #: blueprints/ots_api/user_api.py:340
 msgid "Please specify a username and roles"
@@ -780,4 +785,3 @@ msgstr ""
 
 #~ msgid "clientUid required"
 #~ msgstr "clientUidが必要です"
-
