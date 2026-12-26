@@ -1,9 +1,11 @@
 import datetime
 import hashlib
+import io
 import json
 import os
 import platform
 import traceback
+import zipfile
 from shutil import copyfile
 from urllib.parse import urlparse
 
@@ -14,7 +16,7 @@ import sqlalchemy.exc
 import yaml
 from flask import Blueprint
 from flask import current_app as app
-from flask import jsonify, request, send_from_directory, session
+from flask import jsonify, request, send_file, send_from_directory, session
 from flask_babel import gettext
 from flask_ldap3_login import AuthenticationResponseStatus
 from flask_security import auth_required, current_user, verify_password
@@ -283,9 +285,22 @@ def status():
 @api_blueprint.route("/api/certificate", methods=["GET", "POST"])
 @auth_required()
 def certificate():
-    if request.method == "POST" and "username" in request.json.keys():
+    if request.method == "POST" and request.json and "username" in request.json.keys():
         try:
             username = bleach.clean(request.json.get("username"))
+            if username != current_user.username and not current_user.has_role("administrator"):
+                return (
+                    jsonify(
+                        {
+                            "success": False,
+                            "error": gettext(
+                                "Only administrators can generate certificates for other users"
+                            ),
+                        }
+                    ),
+                    403,
+                )
+
             truststore_filename = os.path.join(
                 app.config.get("OTS_CA_FOLDER"), "certs", "opentakserver", "truststore-root.p12"
             )
@@ -384,6 +399,107 @@ def certificate():
         query = search(query, Certificate, "username")
 
         return paginate(query)
+
+
+@api_blueprint.route("/api/certificate/download", methods=["POST"])
+@auth_required()
+def download_certificate():
+    if not request.json or "username" not in request.json:
+        return jsonify({"success": False, "error": gettext("Please specify a username")}), 400
+
+    try:
+        username = bleach.clean(request.json.get("username", ""))
+        config_format = bleach.clean(request.json.get("format", "atak")).lower()
+
+        if config_format not in ("atak", "itak", "bundle"):
+            return (
+                jsonify(
+                    {
+                        "success": False,
+                        "error": gettext("Invalid format: %(format)s", format=config_format),
+                    }
+                ),
+                400,
+            )
+
+        if username != current_user.username and not current_user.has_role("administrator"):
+            return (
+                jsonify(
+                    {
+                        "success": False,
+                        "error": gettext(
+                            "Only administrators can generate certificates for other users"
+                        ),
+                    }
+                ),
+                403,
+            )
+
+        user = app.security.datastore.find_user(username=username)
+        if not user:
+            return (
+                jsonify(
+                    {
+                        "success": False,
+                        "error": gettext("Invalid username: %(username)s", username=username),
+                    }
+                ),
+                400,
+            )
+
+        truststore_filename = os.path.join(
+            app.config.get("OTS_CA_FOLDER"), "certs", "opentakserver", "truststore-root.p12"
+        )
+        user_certs_dir = os.path.join(app.config.get("OTS_CA_FOLDER"), "certs", username)
+        user_filename = os.path.join(user_certs_dir, "{}.p12".format(username))
+
+        ca = CertificateAuthority(logger, app)
+        filenames = ca.issue_certificate(username, False)
+
+        cert = Certificate()
+        cert.common_name = username
+        cert.username = username
+        cert.expiration_date = datetime.datetime.today() + datetime.timedelta(
+            days=app.config.get("OTS_CA_EXPIRATION_TIME")
+        )
+        cert.server_address = urlparse(request.url_root).hostname
+        cert.server_port = app.config.get("OTS_SSL_STREAMING_PORT")
+        cert.truststore_filename = truststore_filename
+        cert.user_cert_filename = user_filename
+        cert.cert_password = app.config.get("OTS_CA_PASSWORD")
+        cert.data_package_id = None
+
+        db.session.add(cert)
+        db.session.commit()
+
+        if config_format == "bundle":
+            bundle_buffer = io.BytesIO()
+            with zipfile.ZipFile(bundle_buffer, "w", zipfile.ZIP_DEFLATED) as bundle_zip:
+                for filename in filenames:
+                    file_path = os.path.join(user_certs_dir, filename)
+                    if os.path.exists(file_path):
+                        bundle_zip.write(file_path, arcname=filename)
+            bundle_buffer.seek(0)
+            return send_file(
+                bundle_buffer,
+                as_attachment=True,
+                download_name=f"{username}_CONFIG_bundle.zip",
+                mimetype="application/zip",
+            )
+
+        target_filename = (
+            f"{username}_CONFIG_iTAK.zip" if config_format == "itak" else f"{username}_CONFIG.zip"
+        )
+        return send_from_directory(
+            user_certs_dir,
+            target_filename,
+            as_attachment=True,
+            download_name=target_filename,
+            mimetype="application/zip",
+        )
+    except BaseException as e:
+        logger.error(traceback.format_exc())
+        return jsonify({"success": False, "error": str(e)}), 500
 
 
 @api_blueprint.route("/api/me")
