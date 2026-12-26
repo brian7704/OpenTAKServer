@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
 "POT-Creation-Date: 2026-11-11 11:26-0500\n"
-"PO-Revision-Date: 2026-12-19 15:06+0000\n"
+"PO-Revision-Date: 2026-12-26 09:31+0000\n"
 "Last-Translator: Ayman Elhag <outlawz@outlook.com>\n"
 "Language: ar\n"
 "Language-Team: Arabic <https://weblate.opentakserver.io/projects/"
@@ -206,7 +206,7 @@ msgstr "رمز مميز مفقود أو غير صالح"
 
 #: blueprints/marti_api/mission_marti_api.py:719
 msgid "Only mission owners can delete missions"
-msgstr "لا يمكن حذف المهام إلا من قبل مالكي المهام."
+msgstr "مالكو المهام وحدهم هم من يمكنهم حذف المهام"
 
 #: blueprints/marti_api/mission_marti_api.py:779
 msgid "Please provide the password"
@@ -244,7 +244,7 @@ msgstr "لم يتم العثور على الفريق: %(invitee)s"
 #: blueprints/marti_api/mission_marti_api.py:976
 #, python-format
 msgid "Invalid invitation type: %(invitation_type)s"
-msgstr "نوع الدعوة غير صالح: (invitation_type%)"
+msgstr "نوع دعوة غير صالح: %(invitation_type)s"
 
 #: blueprints/marti_api/mission_marti_api.py:1024
 #: blueprints/marti_api/mission_marti_api.py:1617
@@ -504,8 +504,7 @@ msgstr ""
 
 #: blueprints/ots_api/federation_api.py:743
 msgid "Invalid federate_group_id, group_id, or federation_id"
-msgstr ""
-"معرّف مجموعة الاتحاد غير صالح (federate_group_idأو group_id أو federation_id)."
+msgstr "معرّف federate_group_id أو group_id أو federation_id غير صالح"
 
 #: blueprints/ots_api/federation_api.py:776
 msgid "Missing federate_group_id, group_id"
@@ -519,7 +518,8 @@ msgstr "معرف مجموعة الاتحاد غير صالح، معرف المج
 #: blueprints/ots_api/group_api.py:166
 msgid "LDAP is enabled. Please view and edit groups on your LDAP server"
 msgstr ""
-"تم تفعيل بروتوكول LDAP. يُرجى عرض المجموعات وتعديلها على خادم LDAP الخاص بك."
+"تم تفعيل بروتوكول LDAP. يرجى الاطلاع على المجموعات الموجودة على خادم LDAP "
+"الخاص بك وتعديلها."
 
 #: blueprints/ots_api/group_api.py:182
 msgid "Please provide the username, group name, and direction"
@@ -741,8 +741,7 @@ msgstr "المستخدم %(username)s موجود بالفعل"
 
 #: blueprints/ots_api/user_api.py:117
 msgid "LDAP is enabled, please use your LDAP server to delete users"
-msgstr ""
-"تم تفعيل بروتوكول LDAP، يُرجى استخدام خادم LDAP الخاص بك لحذف المستخدمين."
+msgstr "تم تفعيل LDAP، يرجى استخدام خادم LDAP الخاص بك لحذف المستخدمين."
 
 #: blueprints/ots_api/user_api.py:128
 msgid "You can't delete your own account"
@@ -766,7 +765,7 @@ msgstr "يرجى تحديد اسم المستخدم وكلمة المرور ال
 #: blueprints/ots_api/user_api.py:182
 #, python-format
 msgid "Your password must be at least %(characters)s characters long"
-msgstr "يجب أن تتكون كلمة مرورك من %(characters) حرفًا على الأقل"
+msgstr "يجب أن تتكون كلمة المرور الخاصة بك من %(characters)s رموز على الأقل"
 
 #: blueprints/ots_api/user_api.py:211
 #, python-format
