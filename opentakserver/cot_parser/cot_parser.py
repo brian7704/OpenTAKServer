@@ -149,28 +149,30 @@ class CoTController:
             p = Point()
             p.uid = event.attrs["uid"]
             p.device_uid = uid
-            p.ce = point.attrs["ce"]
-            p.hae = point.attrs["hae"]
-            p.le = point.attrs["le"]
-            p.latitude = float(point.attrs["lat"])
-            p.longitude = float(point.attrs["lon"])
+            p.ce = finite_float(point.attrs["ce"])
+            p.hae = finite_float(point.attrs["hae"])
+            p.le = finite_float(point.attrs["le"])
+            p.latitude = finite_float(point.attrs["lat"])
+            p.longitude = finite_float(point.attrs["lon"])
             p.timestamp = datetime_from_iso8601_string(event.attrs["time"])
             p.cot_id = cot_id
-            p.point = f"POINT({float(point.attrs['lon'])} {float(point.attrs['lat'])})"
+            p.point = f"POINT({p.longitude} {p.latitude})"
 
             # We only really care about the rest of the data if there's a valid lat/lon
+            if p.latitude is None or p.longitude is None:
+                return None
             if p.latitude == 0 and p.longitude == 0:
                 return None
 
             track = event.find("track")
             if track:
                 if "course" in track.attrs and track.attrs["course"] != "9999999.0":
-                    p.course = track.attrs["course"]
+                    p.course = finite_float(track.attrs["course"])
                 else:
                     p.course = 0
 
                 if "speed" in track.attrs and track.attrs["speed"] != "9999999.0":
-                    p.speed = track.attrs["speed"]
+                    p.speed = finite_float(track.attrs["speed"])
                 else:
                     p.speed = 0
 
@@ -178,10 +180,10 @@ class CoTController:
             sensor = event.find("sensor")
             if sensor:
                 if "azimuth" in sensor.attrs:
-                    p.azimuth = sensor.attrs["azimuth"]
+                    p.azimuth = finite_float(sensor.attrs["azimuth"])
                 # Camera's field of view
                 if "fov" in sensor.attrs:
-                    p.fov = sensor.attrs["fov"]
+                    p.fov = finite_float(sensor.attrs["fov"])
 
             precision_location = event.find("precisionlocation")
             if precision_location and "geolocationsrc" in precision_location.attrs:
@@ -194,7 +196,7 @@ class CoTController:
             status = event.find("status")
             if status:
                 if "battery" in status.attrs:
-                    p.battery = status.attrs["battery"]
+                    p.battery = finite_float(status.attrs["battery"])
 
             with self.context:
                 res = self.db.session.execute(
@@ -326,7 +328,7 @@ class CoTController:
                                     position = mesh_pb2.Position()
                                     position.latitude_i = int(p.latitude / 0.0000001)
                                     position.longitude_i = int(p.longitude / 0.0000001)
-                                    position.altitude = int(p.hae)
+                                    position.altitude = int(p.hae) if p.hae else 0
                                     position.timestamp = int(time.mktime(p.timestamp.timetuple()))
                                     position.ground_track = int(p.course) if p.course else 0
                                     position.ground_speed = (
