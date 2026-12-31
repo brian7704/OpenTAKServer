@@ -119,7 +119,7 @@ class MeshtasticController(RabbitMQClient):
             psk = "1PG7OiApB1nwvP+rz05pAQ=="
 
         # Get the channel key from the DB
-        key_bytes = base64.b64decode(psk.encode("ascii"))
+        key_bytes = base64.urlsafe_b64decode(psk.encode("ascii"))
 
         nonce = getattr(mp, "id").to_bytes(8, "little") + getattr(mp, "from").to_bytes(8, "little")
         cipher = Cipher(algorithms.AES(key_bytes), modes.CTR(nonce), backend=default_backend())
