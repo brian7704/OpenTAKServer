@@ -1,4 +1,5 @@
 import base64
+import codecs
 import datetime
 import json
 import logging
@@ -99,6 +100,8 @@ class EudHandler(socketserver.BaseRequestHandler):
 
     def handle(self):
         cot = ""
+        # A multi-byte character can be split between two chunks
+        decoder = codecs.getincrementaldecoder("utf-8")()
 
         while not self.shutdown:
             try:
@@ -110,11 +113,8 @@ class EudHandler(socketserver.BaseRequestHandler):
                 self.logger.debug("no data")
                 break
 
-            cot += data.decode("utf-8")
-            cot_list = re.split("</event>|</auth>", cot)
-
-            if len(cot_list) < 2:
-                continue
+            # Whatever follows the last closing tag is incomplete, keep it for the next chunk
+            *cot_list, cot = re.split("</event>|</auth>", cot + decoder.decode(data))
 
             for c in cot_list:
                 try:
@@ -126,10 +126,6 @@ class EudHandler(socketserver.BaseRequestHandler):
                         self.handle_auth(c + "</auth>")
                 except ParseError as e:
                     self.logger.error(f"Failed to parse: {e}")
-                    cot = c
-                    break
-
-            cot = ""
 
         self.close_connection()
 
