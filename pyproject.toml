@@ -34,7 +34,7 @@ grpcio = "1.85.4"
 GeoAlchemy2 = { version = "0.20.0", extras = ["shapely"] }
 gevent = "26.8.0"
 httpx = { version = "0.28.1", extras = ["http2"] }
-kombu = "5.6.2"
+kombu = "5.7.0"
 lastversion = "*"
 lxml = "6.2.0"
 meshtastic = "2.7.11"
