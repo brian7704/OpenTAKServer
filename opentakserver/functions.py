@@ -197,6 +197,15 @@ def generate_delete_cot(uid: str, cot_type: str) -> Element:
     return event
 
 
+def finite_float(value: str) -> float | None:
+    """Returns None for NaN and Infinity, which are not valid JSON, and for anything not a number"""
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    return number if math.isfinite(number) else None
+
+
 def format_bytes(size_bytes: int | None):
     if size_bytes is None or size_bytes == 0:
         return "0B"
