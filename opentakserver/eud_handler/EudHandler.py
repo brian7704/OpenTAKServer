@@ -29,6 +29,7 @@ from flask_security.models import fsqla
 from pika.channel import Channel
 from sqlalchemy import insert, update, select
 
+from opentakserver import meshtastic_tak_v2
 from opentakserver.EmailValidator import EmailValidator
 from opentakserver.PasswordValidator import PasswordValidator
 from opentakserver.defaultconfig import DefaultConfig
@@ -665,6 +666,7 @@ class EudHandler(socketserver.BaseRequestHandler):
                         self.rabbit_channel.basic_consume(
                             queue=self.uid, on_message_callback=self.on_message, auto_ack=True
                         )
+                        self.replay_meshtastic_items()
 
             if "phone" in contact.attrs and contact.attrs["phone"]:
                 self.phone_number = contact.attrs["phone"]
@@ -777,6 +779,65 @@ class EudHandler(socketserver.BaseRequestHandler):
                             expiration=self.app.config.get("OTS_RABBITMQ_TTL")
                         ),
                     )
+
+    def replay_meshtastic_items(self):
+        """Catch an EUD in the Meshtastic group up on what arrived from the mesh while it was away.
+
+        OTS routes mesh traffic only to EUDs that are connected at the time, so anything received
+        while this EUD was offline never reached it. Queue the latest version of each unexpired
+        item from the last OTS_MESHTASTIC_REPLAY_HOURS (map items, alerts, CASEVAC and broadcast
+        GeoChat) on this EUD's own queue, where on_message delivers it like any other CoT. ATAK
+        updates items it already has by UID, so a repeat is harmless.
+        """
+        config = self.app.config
+        hours = config.get("OTS_MESHTASTIC_REPLAY_HOURS", 0)
+        if not config.get("OTS_ENABLE_MESHTASTIC") or not hours or not self.uid:
+            return
+
+        # Mesh traffic goes to the Meshtastic group, which only TLS users can be members of
+        meshtastic_group = config.get("OTS_MESHTASTIC_GROUP")
+        if not self.is_ssl or not any(
+            membership.enabled and membership.group.name == meshtastic_group
+            for membership in self.group_memberships
+        ):
+            return
+
+        try:
+            now = datetime.datetime.now(datetime.timezone.utc)
+            with self.app.app_context():
+                latest = (
+                    select(sqlalchemy.func.max(CoT.id))
+                    .where(
+                        CoT.from_meshtastic.is_(True),
+                        CoT.timestamp >= now - datetime.timedelta(hours=hours),
+                    )
+                    .group_by(CoT.uid)
+                )
+                rows = db.session.execute(
+                    select(CoT.sender_uid, CoT.xml)
+                    .where(CoT.id.in_(latest), CoT.stale > now)
+                    .order_by(CoT.id)
+                    .limit(config.get("OTS_MESHTASTIC_REPLAY_MAX_ITEMS", 200))
+                ).all()
+
+            sent = 0
+            for sender_uid, xml in rows:
+                xml = meshtastic_tak_v2.strip_xml_declaration(xml or "")
+                # Direct messages were addressed to someone; only replay chat sent to everyone
+                if "<__chat" in xml and 'chatroom="All Chat Rooms"' not in xml:
+                    continue
+                self.rabbit_channel.basic_publish(
+                    exchange="",
+                    routing_key=self.uid,
+                    body=json.dumps({"uid": sender_uid or "", "cot": xml}),
+                    properties=pika.BasicProperties(expiration=config.get("OTS_RABBITMQ_TTL")),
+                )
+                sent += 1
+            if sent:
+                self.logger.info(f"Caught {self.callsign} up on {sent} item(s) from Meshtastic")
+        except BaseException as e:
+            self.logger.error(f"Failed to replay Meshtastic items to {self.callsign}: {e}")
+            self.logger.debug(traceback.format_exc())
 
     def unbind_rabbitmq_queues(self):
         if (

@@ -13,6 +13,8 @@ RUN python -m venv /app/venv
 ENV PATH="/app/venv/bin:$PATH"
 
 RUN pip install git+https://github.com/brian7704/OpenTAKServer.git
+# Decodes Meshtastic TAK V2 (ATAK_PLUGIN_V2) packets. Not on PyPI, so it can't be a regular dependency.
+RUN pip install https://github.com/meshtastic/TAKPacket-SDK/releases/download/v0.11.0/meshtastic_tak-0.11.0-py3-none-any.whl
 
 USER ots
 

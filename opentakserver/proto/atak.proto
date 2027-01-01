@@ -1,6 +1,8 @@
 syntax = "proto3";
 
-package meshtastic;
+// Renamed from "meshtastic" so it can coexist with meshtastic-tak (TAKPacket-SDK).
+// Package names are not part of the wire format. See atak_pb2.py.
+package opentakserver.meshtastic_v1;
 
 option csharp_namespace = "Meshtastic.Protobufs";
 option go_package = "github.com/meshtastic/go/generated";
