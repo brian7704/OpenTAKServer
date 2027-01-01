@@ -4322,14 +4322,14 @@ files = [
 
 [[package]]
 name = "poetry-dynamic-versioning"
-version = "1.10.0"
+version = "1.10.2"
 description = "Plugin for Poetry to enable dynamic versioning based on VCS tags"
 optional = false
 python-versions = "<4.0,>=3.7"
 groups = ["main"]
 files = [
-    {file = "poetry_dynamic_versioning-1.10.0-py3-none-any.whl", hash = "sha256:a573d47c77e96661a309ee2115c9c5db4c66ce78986747479187424c8c9f5093"},
-    {file = "poetry_dynamic_versioning-1.10.0.tar.gz", hash = "sha256:52bf9ed57f2d60f4250a1dfe43db7b8144541df2f3ae6e712d12b43ecda71f47"},
+    {file = "poetry_dynamic_versioning-1.10.2-py3-none-any.whl", hash = "sha256:fa2af087436638eb73610fcc3aeec086bcaf45cf6a23d1f647ba315d623e6c7f"},
+    {file = "poetry_dynamic_versioning-1.10.2.tar.gz", hash = "sha256:59ab9a0c05702bfcd42f11f8867a6906f685934cbbe897f6e15fe847ff3bd78e"},
 ]
 
 [package.dependencies]
@@ -7010,4 +7010,4 @@ testing = ["coverage[toml]", "zope.event", "zope.testing"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10, <3.15"
-content-hash = "556555a28be9f4c5a6d5322b20b9463475f6ea10f835cdbeb79e105fee07d80a"
+content-hash = "acdf2533b72f244cae06e8f335a57ef950b8fa821c155d3f6839e1f698b2bf45"
