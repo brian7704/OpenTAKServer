@@ -4274,14 +4274,14 @@ testing = ["coverage", "pytest", "pytest-benchmark"]
 
 [[package]]
 name = "poetry"
-version = "2.5.2"
+version = "2.5.4"
 description = "Python dependency management and packaging made easy."
 optional = false
 python-versions = "<4.0,>=3.10"
 groups = ["main"]
 files = [
-    {file = "poetry-2.5.2-py3-none-any.whl", hash = "sha256:fa8f10da214f180c11a55e0a468d4ca9d05d984c14de4d5c53e404fe4eec8215"},
-    {file = "poetry-2.5.2.tar.gz", hash = "sha256:131d6a565f809436918a5aafed34e7013038fc73b4f7b64640dc278f14adc4ea"},
+    {file = "poetry-2.5.4-py3-none-any.whl", hash = "sha256:1471f7045aeb59baf819f1e15e2303b6922463863555475eaa2d5beb84748559"},
+    {file = "poetry-2.5.4.tar.gz", hash = "sha256:67e8fabef22de00dfaaeed1f1dcabf90c6229f7d548ab03f2e818be64077c62f"},
 ]
 
 [package.dependencies]
@@ -7010,4 +7010,4 @@ testing = ["coverage[toml]", "zope.event", "zope.testing"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10, <3.15"
-content-hash = "556555a28be9f4c5a6d5322b20b9463475f6ea10f835cdbeb79e105fee07d80a"
+content-hash = "249d0f9db9bb643138100a4b74fe9b9c44d3eb60811eb7764a1ba90f37c2b8b2"
