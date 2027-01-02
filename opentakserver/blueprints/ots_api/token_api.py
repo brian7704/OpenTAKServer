@@ -2,7 +2,6 @@ import datetime
 import os
 import time
 import traceback
-from urllib.parse import urlparse
 
 import bleach
 import jwt
@@ -16,6 +15,7 @@ from flask_security import auth_required, verify_password
 from sqlalchemy import delete
 
 from opentakserver.extensions import db, ldap_manager, logger
+from opentakserver.functions import get_server_address
 from opentakserver.models.Token import Token
 from opentakserver.models.user import User
 
@@ -95,6 +95,12 @@ def new_atak_qr_string():
     :return: String in the format of tak://com.atakmap.app/enroll?host=server_address.com:PORT&username=your_username&token=jwt_token
     """
     try:
+        raw_server_address = request.json.get("server_address")
+        try:
+            server_address = get_server_address(raw_server_address, app.config)
+        except ValueError:
+            return jsonify({"success": False, "error": gettext("Invalid server address")}), 400
+
         username = request.json.get("username") or current_user.username
         if username != current_user.username and not current_user.has_role("administrator"):
             return jsonify({"success": False, "error": "Cannot generate QR for another user"}), 401
@@ -148,7 +154,7 @@ def new_atak_qr_string():
             response["success"] = True
             response["disabled"] = token.disabled
             response["qr_string"] = (
-                f"tak://com.atakmap.app/enroll?host={urlparse(request.url_root).hostname}"
+                f"tak://com.atakmap.app/enroll?host={server_address}"
                 f":{app.config.get('OTS_SSL_STREAMING_PORT')}"
                 f"&username={username}&token={token.generate_token()}"
             )
@@ -185,7 +191,7 @@ def get_atak_qr_strings():
         response["disabled"] = token[0].disabled
         response["total_uses"] = token[0].total_uses
         response["qr_string"] = (
-            f"tak://com.atakmap.app/enroll?host={urlparse(request.url_root).hostname}"
+            f"tak://com.atakmap.app/enroll?host={get_server_address(config=app.config)}"
             f":{app.config.get('OTS_SSL_STREAMING_PORT')}"
             f"&username={token[0].username}&token={token[0].generate_token()}"
         )
