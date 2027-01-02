@@ -36,6 +36,9 @@ class DefaultConfig:
     OTS_DATA_FOLDER = os.getenv("OTS_DATA_FOLDER", os.path.join(Path.home(), "ots"))
     OTS_LISTENER_ADDRESS = os.getenv("OTS_LISTENER_ADDRESS", "127.0.0.1")
     OTS_LISTENER_PORT = int(os.getenv("OTS_LISTENER_PORT", 8081))
+    # Public hostname or IP address that EUDs use to connect (e.g. "atak.example.com").
+    # When unset, defaults to the hostname from the incoming HTTP request.
+    OTS_SERVER_ADDRESS = os.getenv("OTS_SERVER_ADDRESS") or None
     OTS_MARTI_HTTP_PORT = int(os.getenv("OTS_MARTI_HTTP_PORT", 8080))
     OTS_MARTI_HTTPS_PORT = int(os.getenv("OTS_MARTI_HTTPS_PORT", 8443))
     OTS_ENABLE_TCP_STREAMING_PORT = os.getenv("OTS_ENABLE_TCP_STREAMING_PORT", "True").lower() in [

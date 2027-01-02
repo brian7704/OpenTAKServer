@@ -1,10 +1,13 @@
+import ipaddress
 import json
 import math
 import re
 from datetime import datetime, timezone
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from xml.etree.ElementTree import Element, SubElement
+
 from flask import current_app as app
+from flask import has_app_context, has_request_context, request
 
 ISO8601_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 ISO8601_FORMAT_NO_MICROSECONDS = "%Y-%m-%dT%H:%M:%SZ"
@@ -223,3 +226,100 @@ def rabbitmq_url(config) -> str:
     username = quote(config.get("OTS_RABBITMQ_USERNAME"), safe="")
     password = quote(config.get("OTS_RABBITMQ_PASSWORD"), safe="")
     return f"amqp://{username}:{password}@{config.get('OTS_RABBITMQ_SERVER_ADDRESS')}"
+
+
+_HOSTNAME_RE = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+)
+
+
+def normalize_server_address(address: str | None) -> str | None:
+    """Validate and normalize a TAK server hostname or IP address."""
+    if address is None:
+        return None
+    if not isinstance(address, str):
+        raise ValueError("Server address must be a string")
+
+    cleaned = address.strip()
+    if not cleaned:
+        return None
+
+    if any(c.isspace() or ord(c) < 32 for c in cleaned):
+        raise ValueError(f"Invalid server address: {address}")
+
+    bare = cleaned[1:-1] if cleaned.startswith("[") and cleaned.endswith("]") else cleaned
+    try:
+        return str(ipaddress.ip_address(bare))
+    except ValueError:
+        pass
+
+    if "://" in cleaned:
+        parsed = urlparse(cleaned)
+        if (
+            parsed.scheme.lower() not in ("http", "https", "ssl", "tcp")
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or parsed.path not in ("", "/")
+        ):
+            raise ValueError(f"Invalid server address: {address}")
+        # Accessing parsed.port raises ValueError if port is invalid.
+        _ = parsed.port
+        host = parsed.hostname
+    else:
+        cleaned_no_slash = cleaned.rstrip("/")
+        if not cleaned_no_slash:
+            raise ValueError(f"Invalid server address: {address}")
+        parsed = urlparse(f"//{cleaned_no_slash}")
+        if (
+            parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or parsed.path != ""
+        ):
+            raise ValueError(f"Invalid server address: {address}")
+        # Accessing parsed.port raises ValueError if port is invalid.
+        _ = parsed.port
+        host = parsed.hostname
+
+    if not host:
+        raise ValueError(f"Invalid server address: {address}")
+
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        pass
+
+    host = host.rstrip(".")
+    if not host or len(host) > 253 or not _HOSTNAME_RE.match(host):
+        raise ValueError(f"Invalid server address: {address}")
+
+    return host.lower()
+
+
+def get_server_address(
+    override: str | None = None, config=None, fallback_url: str | None = None
+) -> str | None:
+    """Resolve the public TAK server address with override > config > request fallback."""
+    if override is not None:
+        normalized = normalize_server_address(override)
+        if normalized:
+            return normalized
+
+    cfg = config if config is not None else (app.config if has_app_context() else None)
+    if cfg and cfg.get("OTS_SERVER_ADDRESS"):
+        try:
+            normalized = normalize_server_address(cfg.get("OTS_SERVER_ADDRESS"))
+            if normalized:
+                return normalized
+        except ValueError:
+            pass
+
+    if fallback_url is not None:
+        return urlparse(fallback_url).hostname
+    if has_request_context():
+        return urlparse(request.url_root).hostname
+    return None

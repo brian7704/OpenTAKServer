@@ -5,7 +5,6 @@ import re
 import traceback
 import uuid
 import zipfile
-from urllib.parse import urlparse
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 from cryptography.hazmat._oid import NameOID
@@ -18,6 +17,7 @@ from werkzeug.wsgi import FileWrapper
 import opentakserver
 from opentakserver.blueprints.marti_api.marti_api import verify_client_cert
 from opentakserver.extensions import db, ldap_manager, logger
+from opentakserver.functions import get_server_address
 from opentakserver.models.DataPackage import DataPackage
 from opentakserver.models.DeviceProfiles import DeviceProfiles
 from opentakserver.models.Packages import Packages
@@ -69,6 +69,7 @@ def get_ldap_attributes(prefs: Element):
 
 
 def create_profile_zip(enrollment=True, syncSecago=-1, clientUid: str | None = None):
+    server_address = get_server_address(config=app.config)
     # preference.pref
     prefs = Element("preferences")
     pref = SubElement(prefs, "preference", {"version": "1", "name": "com.atakmap.app_preferences"})
@@ -108,7 +109,9 @@ def create_profile_zip(enrollment=True, syncSecago=-1, clientUid: str | None = N
     update_server_address = SubElement(
         pref, "entry", {"key": "atakUpdateServerUrl", "class": "class java.lang.String"}
     )
-    update_server_address.text = f"https://{urlparse(request.url_root).hostname}:{app.config.get('OTS_MARTI_HTTPS_PORT')}/api/packages"
+    update_server_address.text = (
+        f"https://{server_address}:{app.config.get('OTS_MARTI_HTTPS_PORT')}/api/packages"
+    )
 
     startup_sync = SubElement(
         pref, "entry", {"key": "repoStartupSync", "class": "class java.lang.Boolean"}
@@ -134,7 +137,7 @@ def create_profile_zip(enrollment=True, syncSecago=-1, clientUid: str | None = N
         pref,
         "entry",
         {
-            "key": f"prefs_enable_channels_host-{urlparse(request.url_root).hostname}",
+            "key": f"prefs_enable_channels_host-{server_address}",
             "class": "class java.lang.String",
         },
     )

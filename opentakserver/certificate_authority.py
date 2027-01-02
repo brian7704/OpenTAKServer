@@ -9,12 +9,11 @@ import uuid
 import zipfile
 from pathlib import Path
 from shutil import copyfile, rmtree
-from urllib.parse import urlparse
 
-from flask import request
 from jinja2 import Template
 
 from .ca_config import ca_config, server_config
+from .functions import get_server_address
 
 
 class CertificateAuthority:
@@ -120,7 +119,7 @@ class CertificateAuthority:
         else:
             self.logger.debug("CA already exists")
 
-    def issue_certificate(self, common_name, server=False):
+    def issue_certificate(self, common_name, server=False, server_address=None):
         if not os.path.exists(os.path.join(self.app.config.get("OTS_CA_FOLDER"), "ca.pem")):
             raise FileNotFoundError("ca.pem not found")
 
@@ -238,7 +237,7 @@ class CertificateAuthority:
             raise Exception("Failed to remove server key password. Exit code {}".format(exit_code))
 
         if not server:
-            return self.generate_zip(common_name)
+            return self.generate_zip(common_name, server_address=server_address)
         else:
             # Generate public key for PyJWT to validate tokens
             command = "openssl x509 -pubkey -in {} -out {}".format(
@@ -352,7 +351,8 @@ class CertificateAuthority:
     def check_if_ca_exists(self):
         return os.path.exists(os.path.join(self.app.config.get("OTS_CA_FOLDER"), "ca.pem"))
 
-    def generate_zip(self, common_name):
+    def generate_zip(self, common_name, server_address=None):
+        server = get_server_address(server_address, self.app.config)
         truststore = os.path.join(self.app.config.get("OTS_CA_FOLDER"), "truststore-root.p12")
         user_p12 = os.path.join(
             self.app.config.get("OTS_CA_FOLDER"), "certs", common_name, "{}.p12".format(common_name)
@@ -413,7 +413,7 @@ class CertificateAuthority:
                     """)
 
         pref = pref_file_template.render(
-            server=urlparse(request.url_root).hostname,
+            server=server,
             marti_port=self.app.config.get("OTS_MARTI_HTTPS_PORT"),
             server_filename="truststore-root.p12",
             user_filename=f"{common_name}.p12",
@@ -422,14 +422,14 @@ class CertificateAuthority:
         )
         man = manifest_file_template.render(
             uid=random_id,
-            server=urlparse(request.url_root).hostname,
+            server=server,
             server_filename="truststore-root.p12",
             user_filename=f"{common_name}.p12",
             folder=folder,
         )
         man_parent = manifest_file_parent_template.render(
             uid=new_uid,
-            server=urlparse(request.url_root).hostname,
+            server=server,
             folder=parent_folder,
             internal_dp_name=common_name,
         )
@@ -523,7 +523,7 @@ class CertificateAuthority:
         f = open(os.path.join(user_file_path, "config.pref"), "w")
         f.write(
             itak_preferences.render(
-                server=urlparse(request.url_root).hostname,
+                server=server,
                 ssl_port=self.app.config.get("OTS_SSL_STREAMING_PORT"),
                 cert_password=self.app.config.get("OTS_CA_PASSWORD"),
                 common_name=common_name,

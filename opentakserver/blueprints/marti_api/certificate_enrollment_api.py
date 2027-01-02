@@ -2,7 +2,6 @@ import base64
 import datetime
 import os
 import traceback
-from urllib.parse import urlparse
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 import bleach
@@ -18,6 +17,7 @@ from cryptography import x509
 
 from opentakserver.certificate_authority import CertificateAuthority
 from opentakserver.extensions import db, ldap_manager, logger
+from opentakserver.functions import get_server_address
 from opentakserver.models.Certificate import Certificate
 from opentakserver.models.EUD import EUD
 from opentakserver.models.Token import Token
@@ -190,7 +190,7 @@ def sign_csr_v2():
                 certificate.expiration_date = datetime.datetime.today() + datetime.timedelta(
                     days=app.config.get("OTS_CA_EXPIRATION_TIME")
                 )
-                certificate.server_address = urlparse(request.url_root).hostname
+                certificate.server_address = get_server_address(config=app.config)
                 certificate.server_port = app.config.get("OTS_MARTI_HTTPS_PORT")
                 certificate.truststore_filename = os.path.join(
                     app.config.get("OTS_CA_FOLDER"), "truststore-root.p12"
@@ -216,7 +216,7 @@ def sign_csr_v2():
                 certificate.expiration_date = datetime.datetime.today() + datetime.timedelta(
                     days=app.config.get("OTS_CA_EXPIRATION_TIME")
                 )
-                certificate.server_address = urlparse(request.url_root).hostname
+                certificate.server_address = get_server_address(config=app.config)
                 certificate.server_port = app.config.get("OTS_MARTI_HTTPS_PORT")
                 certificate.truststore_filename = os.path.join(
                     app.config.get("OTS_CA_FOLDER"), "truststore-root.p12"

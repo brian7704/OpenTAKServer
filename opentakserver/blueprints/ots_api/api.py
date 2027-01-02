@@ -5,7 +5,6 @@ import os
 import platform
 import traceback
 from shutil import copyfile
-from urllib.parse import urlparse
 
 import bleach
 import pika
@@ -17,12 +16,13 @@ from flask import current_app as app
 from flask import jsonify, request, send_from_directory, session
 from flask_babel import gettext
 from flask_ldap3_login import AuthenticationResponseStatus
-from flask_security import auth_required, current_user, verify_password
+from flask_security import auth_required, current_user, roles_accepted, verify_password
 from sqlalchemy import String, Text, Unicode, UnicodeText, func, select
 
 from opentakserver import __version__ as version
 from opentakserver.certificate_authority import CertificateAuthority
 from opentakserver.extensions import babel, db, ldap_manager, logger
+from opentakserver.functions import get_server_address, normalize_server_address
 from opentakserver.models.Alert import Alert
 from opentakserver.models.APSchedulerJobs import APSchedulerJobs
 from opentakserver.models.CasEvac import CasEvac
@@ -123,6 +123,9 @@ def change_config_setting(setting, value):
             os.path.join(app.config.get("OTS_DATA_FOLDER"), "config.yml"), "r"
         ) as config_file:
             config = yaml.safe_load(config_file.read())
+
+        if config is None:
+            config = {}
 
         config[setting] = value
         with open(
@@ -280,12 +283,69 @@ def status():
     return jsonify(response)
 
 
+@api_blueprint.route("/api/server_address", methods=["GET"])
+@auth_required()
+def get_configured_server_address():
+    """Returns the effective and configured public TAK server address and relevant ports."""
+    return jsonify(
+        {
+            "server_address": get_server_address(config=app.config),
+            "configured_server_address": app.config.get("OTS_SERVER_ADDRESS") or None,
+            "marti_https_port": app.config.get("OTS_MARTI_HTTPS_PORT"),
+            "ssl_streaming_port": app.config.get("OTS_SSL_STREAMING_PORT"),
+        }
+    )
+
+
+@api_blueprint.route("/api/server_address", methods=["PUT"])
+@roles_accepted("administrator")
+def set_configured_server_address():
+    """Updates the default public TAK server address used for data packages and QR codes."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or "server_address" not in data:
+        return (
+            jsonify({"success": False, "error": gettext("Please specify a server_address")}),
+            400,
+        )
+
+    raw_address = data.get("server_address")
+    try:
+        normalized = normalize_server_address(raw_address)
+    except ValueError:
+        return jsonify({"success": False, "error": gettext("Invalid server address")}), 400
+
+    app.config["OTS_SERVER_ADDRESS"] = normalized
+    change_config_setting("OTS_SERVER_ADDRESS", normalized)
+
+    return (
+        jsonify(
+            {
+                "success": True,
+                "server_address": get_server_address(config=app.config),
+                "configured_server_address": app.config.get("OTS_SERVER_ADDRESS") or None,
+                "marti_https_port": app.config.get("OTS_MARTI_HTTPS_PORT"),
+                "ssl_streaming_port": app.config.get("OTS_SSL_STREAMING_PORT"),
+            }
+        ),
+        200,
+    )
+
+
 @api_blueprint.route("/api/certificate", methods=["GET", "POST"])
 @auth_required()
 def certificate():
-    if request.method == "POST" and "username" in request.json.keys():
+    if request.method == "POST" and request.json and "username" in request.json.keys():
         try:
             username = bleach.clean(request.json.get("username"))
+            raw_server_address = request.json.get("server_address")
+            try:
+                server_address = get_server_address(raw_server_address, app.config)
+            except ValueError:
+                return (
+                    jsonify({"success": False, "error": gettext("Invalid server address")}),
+                    400,
+                )
+
             truststore_filename = os.path.join(
                 app.config.get("OTS_CA_FOLDER"), "certs", "opentakserver", "truststore-root.p12"
             )
@@ -307,7 +367,7 @@ def certificate():
                 )
 
             ca = CertificateAuthority(logger, app)
-            filenames = ca.issue_certificate(username, False)
+            filenames = ca.issue_certificate(username, False, server_address=server_address)
 
             for filename in filenames:
                 file_hash = hashlib.sha256(
@@ -362,7 +422,7 @@ def certificate():
                 cert.expiration_date = datetime.datetime.today() + datetime.timedelta(
                     days=app.config.get("OTS_CA_EXPIRATION_TIME")
                 )
-                cert.server_address = urlparse(request.url_root).hostname
+                cert.server_address = server_address
                 cert.server_port = app.config.get("OTS_SSL_STREAMING_PORT")
                 cert.truststore_filename = truststore_filename
                 cert.user_cert_filename = user_filename
@@ -538,7 +598,7 @@ def get_euds():
 @api_blueprint.route("/api/truststore")
 def get_truststore():
     """Downloads the server's truststore with no authentication required."""
-    filename = f"truststore_root_{urlparse(request.url_root).hostname}.p12"
+    filename = f"truststore_root_{get_server_address(config=app.config)}.p12"
     return send_from_directory(
         app.config.get("OTS_CA_FOLDER"),
         "truststore-root.p12",
@@ -613,5 +673,5 @@ def get_settings():
 
     ``OpenTAKServer_SERVER-ADDRESS,SERVER-ADDRESS,8089,SSL``
     """
-    url = urlparse(request.url_root).hostname
+    url = get_server_address(config=app.config)
     return "OpenTAKServer_{},{},{},SSL".format(url, url, app.config.get("OTS_SSL_STREAMING_PORT"))
